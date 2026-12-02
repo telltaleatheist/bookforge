@@ -19,8 +19,8 @@
     "@angular/router": "^21.0.0",
     "@crucible/bootstrap": "file:../vendor/crucible-bootstrap-2.0.40.tgz",
     "@crucible/client": "file:../vendor/crucible-client-2.0.40.tgz",
-    "@owen/foundry-core": "file:../vendor/owen-foundry-core-0.1.5.tgz",
-    "@owen/tool-loop": "file:../vendor/owen-tool-loop-0.1.0.tgz",
+    "@owen/foundry-core": "file:../vendor/owen-foundry-core-0.1.6.tgz",
+    "@owen/tool-loop": "file:../vendor/owen-tool-loop-0.2.1.tgz",
     "pdfjs-dist": "^6.2.108",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
