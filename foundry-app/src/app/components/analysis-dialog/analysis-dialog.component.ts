@@ -14,7 +14,6 @@ import { fold } from '@owen/foundry-core/shared/original';
 import { canTranslateFrom } from '@owen/foundry-core/shared/stages';
 import {
   DEFAULT_OLLAMA_ENDPOINT as DEFAULT_OLLAMA,
-  DEFAULT_TRANSLATE_MODEL as DEFAULT_MODEL,
 } from '@owen/foundry-core/shared/pipeline';
 import { withChosenModel } from '@owen/foundry-core/shared/job-model-offer';
 import type { AnalyzeRequest } from '@owen/foundry-core/shared/types';
@@ -31,18 +30,11 @@ import { JobModelComponent } from '../job-model/job-model.component';
 import { api, hosted } from '../../core/foundry';
 
 /*
- * THE TWO DEFAULTS ARE IMPORTED AND NEVER COPIED, exactly as the Translate dialog
- * imports them and for the same reason spelled there: they are the engine's own
- * defaults, they are what a person is shown before they change them, and a model
- * id written down twice is a bump that applies to one of two places.
- *
- * `DEFAULT_TRANSLATE_MODEL` IS THE RIGHT CONSTANT DESPITE ITS NAME, and the name
- * is worth one sentence rather than a second constant beside it. It is Owen's
- * standing ruling about which model this program asks — *"27b is the standard
- * we'll use for every task"* — and the verifier is one of those tasks
- * (docs/ANALYSIS.md §2 names the same value). A second constant holding the same
- * string would be the drift this import exists to prevent, arriving under a
- * better name.
+ * THE ENDPOINT DEFAULT IS IMPORTED AND NEVER COPIED, exactly as the Translate
+ * dialog imports it. There is no model default any more (Owen, 2026-12-05:
+ * *"nothing should use the 27b by name. it should request the largest available
+ * model"*): the request carries an empty model and the placement names the one
+ * the server resolves, or the one chosen in the dropdown.
  */
 
 /**
@@ -641,16 +633,18 @@ export class AnalysisDialogComponent {
          * Owen, 2026-09-15: *"we dont have any local models. crucible handles
          * all model orchestration."* The PLACEMENT names the model a request
          * runs — the one chosen in this dialog's dropdown (`chosenModel`, Owen
-         * 2026-10-25), else the biggest that fits up to 27B — and applies it
+         * 2026-10-25), else the biggest that fits up to 35B — and applies it
          * at the spawn, over the top of these two (`doorArgs`,
          * electron/job-queue.ts). So these two are never the choice.
          *
          * THE REQUEST FIELDS ARE NOT GONE, because one caller still reads them:
          * a DRY RUN has no server to ask, so `argsFor` defaults to `UNPLACED`
          * and prints the request's own pair (BookForge's `cli/clean-step.js`).
-         * The declared defaults are the honest thing for that line to carry.
+         * The model is EMPTY: no request names a model nobody chose (Owen,
+         * 2026-12-05, *"nothing should use the 27b by name"*), and an empty
+         * model leaves `--model` off the line (`doorArgs`).
          */
-        model: DEFAULT_MODEL,
+        model: '',
         ollama: DEFAULT_OLLAMA,
         // Main's answer travelling back to main: the step the report is named
         // after, minted at the plan so the file and the row agree hours later.

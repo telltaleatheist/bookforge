@@ -5,7 +5,6 @@ import { fold } from '@owen/foundry-core/shared/original';
 import { canSimplifyFrom } from '@owen/foundry-core/shared/stages';
 import {
   DEFAULT_OLLAMA_ENDPOINT as DEFAULT_OLLAMA,
-  DEFAULT_TRANSLATE_MODEL as DEFAULT_MODEL,
 } from '@owen/foundry-core/shared/pipeline';
 import { withChosenModel } from '@owen/foundry-core/shared/job-model-offer';
 import type { RewriteMode, SimplifyRequest } from '@owen/foundry-core/shared/types';
@@ -320,16 +319,18 @@ export class SimplifyDialogComponent {
          * Owen, 2026-09-15: *"we dont have any local models. crucible handles
          * all model orchestration."* The PLACEMENT names the model a request
          * runs — the one chosen in this dialog's dropdown (`chosenModel`, Owen
-         * 2026-10-25), else the biggest that fits up to 27B — and applies it
+         * 2026-10-25), else the biggest that fits up to 35B — and applies it
          * at the spawn, over the top of these two (`doorArgs`,
          * electron/job-queue.ts). So these two are never the choice.
          *
          * THE REQUEST FIELDS ARE NOT GONE, because one caller still reads them:
          * a DRY RUN has no server to ask, so `argsFor` defaults to `UNPLACED`
          * and prints the request's own pair (BookForge's `cli/clean-step.js`).
-         * The declared defaults are the honest thing for that line to carry.
+         * The model is EMPTY: no request names a model nobody chose (Owen,
+         * 2026-12-05, *"nothing should use the 27b by name"*), and an empty
+         * model leaves `--model` off the line (`doorArgs`).
          */
-        model: DEFAULT_MODEL,
+        model: '',
         ollama: DEFAULT_OLLAMA,
         // Where the answers go, and the whole of what this run makes. Named after
         // the mode as well as the language, so a plain-terms rewrite and an
