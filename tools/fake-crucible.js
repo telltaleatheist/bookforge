@@ -841,7 +841,7 @@ function sessionHeldRefusal(held) {
 /*
  * The ROUTABLE llm classes, as a 2.0.32 server lists them. `generate` is the
  * class BookForge's module needs for its text jobs (Owen, 2026-10-25: the app
- * sizes them itself, biggest chat model up to 27B); Crucible 2.0.33 drops the
+ * sizes them itself, biggest chat model up to 35B); Crucible 2.0.33 drops the
  * other four, which stay here only while the fleet still serves them.
  * `decide` is not routable, so it has a capability row and no route.
  */

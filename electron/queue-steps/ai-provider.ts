@@ -90,7 +90,7 @@ export interface AiJobConfig {
    * `<upstream>/<model>` for a cloud account the server forwards to.
    *
    * Absent (or empty) is AUTOMATIC: the server names the biggest chat model
-   * that fits its card, up to 27B (`text-venue.ts modelForAct`). A row queued
+   * that fits its card, up to 35B (`text-venue.ts modelForAct`). A row queued
    * before this field existed has none, and means exactly that.
    */
   chosenModel?: string;
@@ -163,7 +163,7 @@ export function providerConfigOf(
        * the window that configured the job offers a list and the row carries
        * `chosenModel`. When it did not choose — AUTOMATIC, or a row from
        * before the field — no model goes on the block and the door asks the
-       * server for the biggest that fits, up to 27B (`crucibleActModel`).
+       * server for the biggest that fits, up to 35B (`crucibleActModel`).
        * A chosen local id is proved resident at the door, and a cloud one is
        * forwarded on the server's account; neither is decided here.
        */

@@ -55,7 +55,7 @@ import { JobModelFieldComponent } from '../../../../shared/job-model-field.compo
       </div>
 
       <!-- The model, chosen HERE (Owen, 2026-10-25): AUTOMATIC, the engine's
-           own chat models up to 27B, then any cloud account it forwards to. -->
+           own chat models up to 35B, then any cloud account it forwards to. -->
       @if (crucibleServer(); as server) {
         <div class="model-section">
           <app-job-model-field kind="translate" [server]="server"
@@ -293,7 +293,7 @@ export class TranslationPanelComponent implements OnInit {
    * can pick in a dropdown on the modal that configures the job"*. It stopped
    * being one on 2026-09-14 because the engine's per-class record owned it;
    * that record is retired for text jobs, and the job carries the choice as
-   * `chosenModel` ('' = AUTOMATIC, the biggest that fits up to 27B).
+   * `chosenModel` ('' = AUTOMATIC, the biggest that fits up to 35B).
    */
   readonly chosenModel = signal<string>('');
 

@@ -200,7 +200,7 @@ async function runNarrationTextStep(inputPath, opts) {
     + `${p.refused.length > 0 ? `; ${p.refused.length} refused (crosses markup)` : ''}`);
   console.log(
     `[narration-text] blocks: ${outcome.receipt.units.length} cleaned, `
-    + `${outcome.receipt.unitsAsked} asked of ${outcome.settings.model}, `
+    + `${outcome.receipt.unitsAsked} asked of ${outcome.ran.model} on "${outcome.ran.server}", `
     + `${outcome.receipt.unitsParseFailed} unanswerable, `
     + `${outcome.receipt.keptAsPrinted.length} left exactly as printed`);
   console.log(

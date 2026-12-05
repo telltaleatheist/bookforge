@@ -61,349 +61,52 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The settings — the SAME ones the hosted Clean text press uses
+// The command line
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * The model and the Ollama endpoint a cleanup runs against.
+ * WHAT RAN A CLEANUP: the Crucible server, the model it resolved for the
+ * `clean` act (or the one a person chose), and the endpoint the engine dialled.
  *
- * BOTH OF THEM ARE READ OUT OF FOUNDRY'S OWN SETTINGS FILE,
- * `userData/app-settings.json`, which is where the hosted **Clean text** dialog
- * gets them: it seeds its two fields from `llm:defaults`, and that handler
- * answers with `{ ..., cleanModel: settings.cleanTextModel, ollama:
- * settings.ollamaUrl }` (foundry-app/electron/ipc.ts). Hosted, Foundry's
- * userData IS BookForge's, so this reads the identical file the identical way,
- * and the two doors cannot dial different servers OR run different models —
- * which is the whole reason the setting lives there and not here.
- *
- * THE MODEL KEY IS `cleanTextModel`, NEVER `defaultLlmModel`. That one is the
- * seed for translate, simplify and analyse; Clean text has its own persisted
- * setting — Owen, 2026-09-08 — because it is a different job with a different
- * economy: measured 2026-09-08, the 27b `defaultLlmModel` names runs a book at
- * ~9 blocks/min against ~50 on the 9b-q8_0. Unset, `cleanTextModel` is the
- * pass's declared default (`DEFAULT_CLEAN_TEXT_MODEL` in their
- * shared/pipeline.ts, `DEFAULT_NORMALIZER_MODEL` in the engine), which is
- * exactly what `clampModelTag`'s fallback answers there and here.
- *
- * MIRRORED, NOT IMPORTED, on `standaloneFoundryProjectsRoot`'s precedent
- * (electron/foundry-adopt.ts): `foundry-app/` is built output of a separate
- * program with its own tsconfig, and importing into it is the subtree merge the
- * seal exists to prevent. So `clampModelTag` and `clampOllamaUrl`
- * (foundry-app/electron/app-settings.ts) are mirrored below, byte-for-byte in
- * behaviour, and their defaults are Foundry's own published constants
- * (`DEFAULT_CLEAN_TEXT_MODEL`/`DEFAULT_NORMALIZER_MODEL`,
- * `DEFAULT_OLLAMA_ENDPOINT`, foundry-app/shared/pipeline.ts).
- *
- * THE CLAMPS' DEFAULTS ARE NOT A FALLBACK PAPERING OVER A MISSING VALUE. The
- * question this answers is "what would the hosted press run", and for a settings
- * file with the key absent or malformed the hosted press runs exactly these. A
- * different answer here would be this module having an opinion about somebody
- * else's setting.
+ * It replaces the settings this door used to read out of Foundry's
+ * `app-settings.json` (`cleanTextModel`, `ollamaUrl`, `vllmUrl`, `llmServer`).
+ * Every run has gone to a Crucible since 2026-09-15, which overrode both, so
+ * those values described a run that never happened — and the result still
+ * reported them, so the CLI said a book was "asked of qwen3.5:9b-q8_0" and the
+ * ledger recorded `http://localhost:11434` for a cleanup Crucible ran. Owen,
+ * 2026-12-05: *"nothing should use the 27b by name. it should request the
+ * largest available model"*; a default model tag is the same defect.
  */
-export interface CleanTextEngineSettings {
-  /*
-   * THERE IS NO `server` FIELD ANY MORE, and its absence is the contract.
-   *
-   * It held `'ollama' | 'vllm'` and became `--server vllm` on the command line.
-   * Foundry `646e8a1` (v1.3.0, tag `engine-one-door`) deleted the second
-   * dialect — `src/translate/ollama.ts` is gone, `transport.ts` is in its place
-   * — and `--server` with it. Owen's ruling, in his words: *"everything compute
-   * intensive must go through crucible. if theres no crucible server, theres no
-   * foundry."* An engine at that version answers `foundry: unknown option
-   * --server` and the run dies at argument parsing, so this could not survive as
-   * a flag anyone still wrote.
-   *
-   * It is not renamed, defaulted or kept as a quiet no-op. A field named for a
-   * choice that no longer exists is the next reader's trap: it invites a branch,
-   * and every branch it invites is on a distinction the engine cannot express.
-   * What survives is `endpoint` — ONE URL, the one door — and that is the whole
-   * of what a caller now needs to know.
-   *
-   * THE PERSISTED KEY IS A DIFFERENT QUESTION AND IT IS NOT OURS.
-   * `app-settings.json`'s `llmServer` is FOUNDRY'S key, written by FOUNDRY'S
-   * Settings → Language model row, which lives in the sealed
-   * `foundry-app/` subtree; their own handoff note lists removing it under *"Not
-   * done, and waiting"*. Until it goes it is still the only thing that says
-   * which of the two stored URLs the hosted press will use, so this reader goes
-   * on honouring it AS A URL SELECTOR — see `endpointKeysFor` — and says once, by
-   * name, that the kind no longer reaches the engine. Two doors reading one file
-   * differently is the defect this module exists to prevent.
-   */
-  /**
-   * `--model`. EMPTY IS A REAL VALUE UNDER vLLM and is its default: a vLLM
-   * process serves exactly one model, and empty means "whatever it is serving",
-   * which the engine resolves by asking `/v1/models` and then RECORDS. So an
-   * empty model is omitted from the argv rather than sent as `--model ""`.
-   */
+export interface CleanTextRan {
+  /** The registered server's name. */
+  server: string;
+  /** The Crucible model id the engine was told to use. */
   model: string;
-  /**
-   * `--endpoint`. THE server, and now the only one there is.
-   *
-   * Which stored key it came from — `vllmUrl` or `ollamaUrl` — is named in
-   * `source`, because that selection is still Foundry's `llmServer` and a reader
-   * of a log needs to know which machine was dialled. It is not a field here:
-   * nothing downstream may branch on it.
-   */
+  /** `<engine>/v1/openai` — where the engine's requests went. */
   endpoint: string;
-  /**
-   * Minutes an app-started text server stays up after the work drains.
-   *
-   * Foundry's own key and its own meaning (`keepServerWarmMinutes`,
-   * foundry-app/electron/app-settings.ts: "0 — the default — stops it as soon as
-   * the queue is empty… whatever is written here, an idle server always has a
-   * scheduled end"). Read here so BookForge's arbiter honours the number the user
-   * set in the one settings screen that has it. Ollama ignores it: nothing on
-   * this side starts or stops ollama.
-   */
-  keepWarmMinutes: number;
-  /** Where the answer came from, for the log. */
-  source: string;
 }
 
 /**
- * Clean text's own declared default model tag — foundry's
- * `DEFAULT_NORMALIZER_MODEL` (src/clean/tts-number-normalizer.ts, mirrored in
- * their app as `DEFAULT_CLEAN_TEXT_MODEL`), NOT the translate default. Owen,
- * 2026-09-02: this pass declares its own. It is `clampModelTag`'s fallback on
- * both sides, so a machine with no `cleanTextModel` set runs this from either
- * door; a 27b is chosen by typing it into Foundry's Settings → Clean text model.
- */
-const FOUNDRY_DEFAULT_MODEL = 'qwen3.5:9b-q8_0';
-/** Foundry's own default Ollama origin. `DEFAULT_OLLAMA_ENDPOINT`, their pipeline.ts. */
-const FOUNDRY_DEFAULT_ENDPOINT = 'http://localhost:11434';
-/**
- * Foundry's own default vLLM endpoint. `DEFAULT_VLLM_TEXT_ENDPOINT`, their
- * pipeline.ts — and it is port 8000, which on this machine is FOUNDRY'S READING
- * SERVER (dots.ocr). BookForge's text server is 8300, so a machine that switches
- * to vLLM and leaves this field alone points a cleanup at a vision model. The
- * arbiter says so by name rather than starting anything
- * (`textServerRoute`, electron/text-server.ts); mirroring their default here
- * rather than substituting BookForge's is what keeps the two doors reading one
- * file the same way.
- */
-const FOUNDRY_DEFAULT_VLLM_ENDPOINT = 'http://localhost:8000/v1';
-/** `KEEP_WARM_MAX_MINUTES`, mirrored: "never indefinite" needs a number to be true. */
-const FOUNDRY_KEEP_WARM_MAX_MINUTES = 240;
-
-/** `clampModelTag`, mirrored: a non-empty single token, or the standing default. */
-function clampModelTag(value: unknown): string {
-  if (typeof value !== 'string') return FOUNDRY_DEFAULT_MODEL;
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || /\s/.test(trimmed)) return FOUNDRY_DEFAULT_MODEL;
-  return trimmed;
-}
-
-/**
- * `clampServedModel`, mirrored: a served id, WHICH MAY BE EMPTY.
+ * THE COMMAND LINE THE CLEANUP RUNS.
  *
- * `clampModelTag` cannot serve here — it turns an empty string into a default
- * model TAG, and empty is the value that means "ask the server". Whitespace is
- * still refused, because a name with a space in it is a name no server has.
- */
-function clampServedModel(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
-  return /\s/.test(trimmed) ? '' : trimmed;
-}
-
-/**
- * `llmServer`, READ AS A URL SELECTOR AND NOTHING ELSE, with the retirement said
- * out loud the first time a settings file is found still carrying it.
+ * Exported so a keeper can read it without a binary. The endpoint is
+ * `<url>/v1/openai` on the Crucible engine and the model is the Crucible id for
+ * the `clean` act. `--model` is always sent: on a Crucible the model must equal
+ * the resident id or the server answers 409 `model_not_resident` (PHASE2-LLM §5),
+ * and naming it is what makes that 409 a statement about the choice.
  *
- * Foundry's own clamp (`clampServerKind`, their app-settings.ts) answers a
- * SERVER KIND, and there is no longer such a thing: `646e8a1` deleted the second
- * dialect and the `--server` flag with it. What the key still does, until
- * Foundry's picker rework lands, is pick WHICH of the two stored URL/model pairs
- * their own Settings row was editing — `vllmUrl`/`vllmModel` or
- * `ollamaUrl`/`cleanTextModel`. That is a fact about a file, so this reads it;
- * it is not a fact about the engine, so nothing branches on the answer past the
- * two `record[...]` lookups it governs.
+ * There is no `--server`: Foundry `646e8a1` (v1.3.0) deleted the second dialect
+ * and the flag with it.
  *
- * SAID ONCE PER PROCESS, AND BY NAME. A retired key that is silently honoured is
- * indistinguishable from a live one to everybody who comes after, and a retired
- * key that throws would take down a machine whose settings file is simply older
- * than tonight — neither is the honest answer. The line names the key, the file,
- * the Foundry commit that retired the flag, and the one thing the value still
- * decides.
- *
- * RULING OWED (Owen's, recorded rather than guessed): when Foundry's picker
- * rework deletes `llmServer` there will be ONE stored URL, and which of the two
- * keys survives it is their call, not this file's. Until then a machine still
- * set to `ollama` dials `ollamaUrl` — which after `646e8a1` is very likely an
- * Ollama origin the one door cannot speak to. This reader does NOT second-guess
- * that by silently preferring `vllmUrl`: pointing a run at a machine the user
- * did not choose is worse than a refusal the endpoint itself will produce, and
- * `textServerRoute` already says on the row whose server it is.
- */
-let serverKindRetirementSaid = false;
-export function endpointKeysFor(value: unknown, settingsPath: string): {
-  urlKey: 'vllmUrl' | 'ollamaUrl';
-  modelKey: 'vllmModel' | 'cleanTextModel';
-} {
-  if (value !== undefined && !serverKindRetirementSaid) {
-    serverKindRetirementSaid = true;
-    console.log(
-      `[clean-text] ${settingsPath} still carries llmServer=${JSON.stringify(value)}. That setting `
-      + 'is RETIRED as a server kind: Foundry 646e8a1 (v1.3.0) deleted the Ollama dialect and the '
-      + '--server flag with it, so nothing here composes one and an engine at that version would '
-      + 'refuse it by name. The value is still read for the one thing it decides — which stored '
-      + 'URL and model pair Foundry\'s own Settings row was editing — until their picker rework '
-      + 'removes the key.',
-    );
-  }
-  return value === 'vllm'
-    ? { urlKey: 'vllmUrl', modelKey: 'vllmModel' }
-    : { urlKey: 'ollamaUrl', modelKey: 'cleanTextModel' };
-}
-
-/** `clampKeepWarm`, mirrored: a finite number of minutes in [0, 240]. */
-function clampKeepWarm(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
-  return Math.min(FOUNDRY_KEEP_WARM_MAX_MINUTES, Math.max(0, Math.round(value)));
-}
-
-/** `clampOllamaUrl`, mirrored: an http(s) origin, or the caller's default. */
-function clampOllamaUrl(value: unknown, fallback = FOUNDRY_DEFAULT_ENDPOINT): string {
-  if (typeof value !== 'string') return fallback;
-  const trimmed = value.trim().replace(/\/+$/, '');
-  if (trimmed.length === 0) return fallback;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallback;
-    return trimmed;
-  } catch {
-    return fallback;
-  }
-}
-
-/**
- * Read `<userDataDir>/app-settings.json` the way Foundry reads it — BOTH the
- * model (`cleanTextModel`) and the endpoint (`ollamaUrl`), through the mirrored
- * clamps, so an absent or malformed key answers with the declared default
- * exactly as the hosted press would.
- *
- * `userDataDir` is PASSED IN rather than derived here, for
- * `standaloneFoundryProjectsRoot`'s reason: a keeper has to be able to point it
- * at a temp folder, and reaching for `app.getPath` in this function would make
- * that impossible. The production caller is {@link cleanTextEngineSettings}.
- */
-export async function cleanTextEngineSettingsIn(
-  userDataDir: string,
-): Promise<CleanTextEngineSettings> {
-  const settingsPath = path.join(userDataDir, 'app-settings.json');
-  let raw: unknown = null;
-  try {
-    raw = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
-  } catch {
-    // Foundry itself reads an absent or unparsable file as its defaults
-    // (`readAppSettings` → the clamps with no value), so this is what the hosted
-    // press would run. Said in the answer's `source` rather than swallowed.
-    return {
-      model: FOUNDRY_DEFAULT_MODEL,
-      endpoint: FOUNDRY_DEFAULT_ENDPOINT,
-      keepWarmMinutes: 0,
-      source: `model from Clean text's declared default (${FOUNDRY_DEFAULT_MODEL}), and endpoint `
-        + `from Foundry's own default, because ${settingsPath} could not be read`,
-    };
-  }
-  const record = typeof raw === 'object' && raw !== null && !Array.isArray(raw)
-    ? raw as Record<string, unknown>
-    : {};
-  /*
-   * WHICH PAIR OF KEYS — and that is now the ONLY question `llmServer` answers.
-   * Foundry 19f5e70 kept both servers' settings side by side so flipping back
-   * cost no retyping (`vllmUrl`/`vllmModel`, `ollamaUrl`/`cleanTextModel`) and
-   * 646e8a1 took the flag away without taking the two pairs away, so the key
-   * outlives the choice it was named for. `endpointKeysFor` says so once, by
-   * name, and hands back the two lookups. This door still mirrors
-   * `clean-dialog.add()` field for field, exactly as `cli/clean-step.js` does.
-   */
-  const { urlKey, modelKey } = endpointKeysFor(record['llmServer'], settingsPath);
-  const statedModel = record[modelKey];
-  const statedEndpoint = record[urlKey];
-  return {
-    model: modelKey === 'vllmModel' ? clampServedModel(statedModel) : clampModelTag(statedModel),
-    endpoint: urlKey === 'vllmUrl'
-      ? clampOllamaUrl(statedEndpoint, FOUNDRY_DEFAULT_VLLM_ENDPOINT)
-      : clampOllamaUrl(statedEndpoint),
-    keepWarmMinutes: clampKeepWarm(record['keepServerWarmMinutes']),
-    source: [
-      `${urlKey}/${modelKey} chosen by ${settingsPath} llmServer (retired as a server kind; still `
-        + 'the key selector until Foundry\'s picker rework)',
-      ...(modelKey === 'vllmModel'
-        ? [
-          typeof statedModel === 'string' && statedModel.trim().length > 0
-            ? `model from ${settingsPath} vllmModel`
-            : 'model left to the server (vllmModel is empty, which means "whatever it is serving")',
-          typeof statedEndpoint === 'string'
-            ? `endpoint from ${settingsPath} vllmUrl`
-            : `endpoint from Foundry's own vLLM default (${FOUNDRY_DEFAULT_VLLM_ENDPOINT}), because `
-              + `${settingsPath} has none`,
-        ]
-        : [
-          typeof statedModel === 'string'
-            ? `model from ${settingsPath} cleanTextModel`
-            : `model from Clean text's declared default (${FOUNDRY_DEFAULT_MODEL}), because `
-              + `${settingsPath} has none`,
-          typeof statedEndpoint === 'string'
-            ? `endpoint from ${settingsPath} ollamaUrl`
-            : `endpoint from Foundry's own default (${FOUNDRY_DEFAULT_ENDPOINT}), because `
-              + `${settingsPath} has none`,
-        ]),
-    ].join('; '),
-  };
-}
-
-/**
- * THE COMMAND LINE THE CLEANUP RUNS, out of the settings it read.
- *
- * Separate from the spawn and exported so a keeper can read it without a binary,
- * and because THREE doors compose the same three flags: this file (the bare-EPUB
- * failsafe), `cli/clean-lines-step.js` (the training corpus) and
- * `cli/clean-step.js` (which gets them from Foundry's own `argsFor` instead,
- * because it sends a REQUEST rather than a command line).
- *
- * Two rules, both Foundry's:
- *
- *   · THERE IS NO `--server`. It said which of two dialects to speak, and since
- *     `646e8a1` (v1.3.0) there is one: `src/translate/ollama.ts` is deleted,
- *     `transport.ts` stands in its place, and the engine answers `foundry:
- *     unknown option --server` — verified against
- *     `dist/foundry-windows-x64.exe` at `83d7b66`. It is REMOVED rather than
- *     made conditional on a version, because a flag written only for engines
- *     old enough to want it is a second code path kept alive for a build nobody
- *     should be running — and since 2026-09-24 the engine is vendored with
- *     foundry-app, so no older build can be the one that runs.
- *   · `--model` IS OMITTED WHEN THE MODEL IS EMPTY, never sent as `--model ""`.
- *     Empty is the meaningful default ("whatever it is serving"), and the
- *     engine resolves and records the served id itself — which since `646e8a1`
- *     is true of every run, because there are no act-level model defaults left.
+ * The credential is NOT here and must never be: it travels in the spawn's
+ * environment (`FOUNDRY_ENDPOINT_HEADERS`), because a command line is the most
+ * copied thing a program has.
  */
 export function cleanTextArgs(
   epubPath: string,
   outPath: string,
-  settings: CleanTextEngineSettings,
-  crucible?: { endpoint: string; model: string },
+  crucible: { endpoint: string; model: string },
 ): string[] {
-  /*
-   * ── THE CRUCIBLE ENDPOINT REPLACES THE SETTINGS ONE, WHOLE ────────────────
-   *
-   * When the venue is a Crucible server the endpoint is `<url>/v1/openai` and
-   * the model is the Crucible id chosen for the `clean` act — NOT the Ollama
-   * tag in `cleanTextModel`, which names weights in a different namespace with
-   * a different owner. Nothing here maps one onto the other by string rules: a
-   * run names a Crucible model or `text-venue.ts` has already refused it.
-   *
-   * `--model` is always sent on this path: the "empty means whatever it is
-   * serving" default is a vLLM idea, and on a Crucible the model must equal the
-   * resident id or the server answers 409 `model_not_resident` (PHASE2-LLM §5).
-   * Naming it is what makes that 409 a statement about the choice rather than
-   * about a blank field.
-   *
-   * The credential is NOT here and must never be: it travels in the spawn's
-   * environment (`FOUNDRY_ENDPOINT_HEADERS`), because a command line is the
-   * most copied thing a program has.
-   */
   /*
    * ── WHAT IT TAKES OUT: the Clean text box's default, spelled ─────────────────
    *
@@ -413,39 +116,14 @@ export function cleanTextArgs(
    * door asks nothing, so it takes the box as it opens — ON — and says so on the
    * line rather than leaving it to the engine's default.
    */
-  const removal = ['--remove-references', 'on'];
-  if (crucible !== undefined) {
-    return [
-      'clean-text',
-      '--epub', epubPath,
-      '--out', outPath,
-      '--endpoint', crucible.endpoint,
-      '--model', crucible.model,
-      ...removal,
-    ];
-  }
   return [
     'clean-text',
     '--epub', epubPath,
     '--out', outPath,
-    '--endpoint', settings.endpoint,
-    ...(settings.model.length > 0 ? ['--model', settings.model] : []),
-    ...removal,
+    '--endpoint', crucible.endpoint,
+    '--model', crucible.model,
+    '--remove-references', 'on',
   ];
-}
-
-/**
- * The settings the hosted Clean text press uses, from Electron's own userData.
- *
- * `require`, NOT `await import`. Under `module: NodeNext` tsc PRESERVES a
- * dynamic `import()` in a CommonJS emit, so it goes through Node's ESM loader
- * and past `Module._load` — which is what `cli/electron-stub.js` overrides. A
- * headless run (the CLI, a keeper) would get the real, absent Electron and read
- * `app` off `undefined`. `require` is the call the stub can see.
- */
-export async function cleanTextEngineSettings(): Promise<CleanTextEngineSettings> {
-  const { app } = require('electron') as typeof import('electron');
-  return cleanTextEngineSettingsIn(app.getPath('userData'));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -551,7 +229,7 @@ export interface CleanTextEpubOptions {
    * The model a person chose for this cleanup in the window that queued it
    * (Owen, 2026-10-25): a local id, proved resident, or `<upstream>/<model>`,
    * forwarded on that account. Absent is AUTOMATIC — the biggest chat model
-   * that fits the server's card, up to 27B ({@link resolveCrucibleTextEngine}).
+   * that fits the server's card, up to 35B ({@link resolveCrucibleTextEngine}).
    */
   chosenModel?: string;
 }
@@ -562,7 +240,7 @@ export interface CleanTextEpubResult {
   /** The stamp the engine wrote into `outPath`'s OPF, read back off the file. */
   stamp: import('./epub-processor.js').NarrationTextStamp;
   /** What ran it, for the log and the ledger. */
-  settings: CleanTextEngineSettings;
+  ran: CleanTextRan;
 }
 
 /**
@@ -615,7 +293,6 @@ export async function cleanTextEpub(opts: CleanTextEpubOptions): Promise<CleanTe
   // electron/foundry-bridge.ts). `FOUNDRY_VERSION_FOR_CLEAN_TEXT_EPUB` went with
   // the downloaded one.
 
-  const settings = await cleanTextEngineSettings();
 
   /*
    * ── WHERE THE CLEANUP'S MODEL LIVES — the venue, decided before anything ──
@@ -664,9 +341,7 @@ export async function cleanTextEpub(opts: CleanTextEpubOptions): Promise<CleanTe
   await fs.rm(cleanTextStampSidecar(outPath), { force: true });
   await fs.mkdir(path.dirname(outPath), { recursive: true });
 
-  const args = cleanTextArgs(
-    epubPath, outPath, settings, { endpoint: crucible.endpoint, model: crucible.model },
-  );
+  const args = cleanTextArgs(epubPath, outPath, { endpoint: crucible.endpoint, model: crucible.model });
   console.log(
     `[NARRATION-TEXT] ${[foundryEngineCommand().command, ...foundryEngineCommand().args].join(' ')} ${args.join(' ')} — `
     // The header map is rendered by the ONE function that can: the credential
@@ -788,7 +463,10 @@ export async function cleanTextEpub(opts: CleanTextEpubOptions): Promise<CleanTe
       + 'offered for cleaning again forever.');
   }
 
-  return { outPath, receipt, stamp, settings };
+  return {
+    outPath, receipt, stamp,
+    ran: { server: crucible.server, model: crucible.model, endpoint: crucible.endpoint },
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

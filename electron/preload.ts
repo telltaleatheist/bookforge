@@ -1349,7 +1349,7 @@ export interface ElectronAPI {
 
     /**
      * WHAT A JOB'S MODEL DROPDOWN OFFERS (Owen, 2026-10-25): AUTOMATIC, the
-     * local chat models up to 27B, then every cloud model a configured
+     * local chat models up to 35B, then every cloud model a configured
      * upstream account serves. `name` is the server the job will run on, or
      * null for the one an unassigned text act would be placed on. A failed
      * call names the server; an unreadable cloud list is `cloudNote` instead.

@@ -1095,7 +1095,7 @@ async function runNarrationTextPass(
       ...(crucibleServer === undefined ? {} : { crucibleServer }),
       // The model the person chose in the window that queued this pass (Owen,
       // 2026-10-25). Absent — every row queued before the field existed, and
-      // every AUTOMATIC choice — lets the server size it, up to 27B.
+      // every AUTOMATIC choice — lets the server size it, up to 35B.
       ...(config.chosenModel === undefined || config.chosenModel === ''
         ? {} : { chosenModel: config.chosenModel }),
       onProgress: (done, total, label) => {
@@ -1174,7 +1174,7 @@ async function runNarrationTextPass(
       normalizerVersion: outcome.receipt.normalizerVersion,
       punctuationSpec: outcome.receipt.punctuationSpec,
       model,
-      endpoint: outcome.settings.endpoint,
+      endpoint: outcome.ran.endpoint,
       punctuationSpans: punctuation.spansApplied,
       punctuationRules: punctuation.counts,
       punctuationRefused: punctuation.refused.length,

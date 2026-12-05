@@ -256,7 +256,7 @@ export interface AIProviderConfig {
    * OUTPUT: when the job chose nothing (AUTOMATIC, or a row from before the
    * field), the field arrives absent and `crucibleActModel` stamps the model
    * the server names for this app's ceiling on the act (the biggest that fits,
-   * up to 27B), so the reporting sites (the resume checkpoint's model string,
+   * up to 35B), so the reporting sites (the resume checkpoint's model string,
    * the analytics `modelName`, the job log) name what actually ran. A preset
    * value is returned as-is and is never overwritten by that read.
    */

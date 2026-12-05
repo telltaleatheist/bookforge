@@ -15,7 +15,7 @@
  * run so the server's own pick runs instead:
  *
  *  1. THE LIST — `jobModelChoices` / `defaultJobModel` (shared/crucible/job-models.ts):
- *     AUTOMATIC first, local chat models at or under 27B biggest first, then the
+ *     AUTOMATIC first, local chat models at or under 35B biggest first, then the
  *     cloud rows; the default is the last value used while the list still offers it.
  *  2. THE DOOR — `readJobModelChoices` (electron/crucible/job-models-door.ts)
  *     against a fake Crucible speaking the 2.0.31 wire: an unreadable cloud list
@@ -59,7 +59,8 @@ const { check, summary } = makeChecker();
 const LOCAL = [
   { id: 'qwen3.8-27b-4bit', paramsB: 27, installed: true, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['text'] },
   { id: 'qwen3.5-9b', paramsB: 9, installed: true, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['text'] },
-  { id: 'qwen3-32b', paramsB: 32, installed: true, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['text'] },
+  { id: 'qwen4-35b-a3b', paramsB: 35, installed: true, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['text'] },
+  { id: 'qwen3-72b', paramsB: 72, installed: true, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['text'] },
   { id: 'qwen3.5-4b', paramsB: 4, installed: false, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['text'] },
   { id: 'qwen3-embed', paramsB: 0.6, installed: true, loadable: true, backendSupported: true, verbs: ['embed'], modalities: ['text'] },
   { id: 'dots-ocr', paramsB: 3, installed: true, loadable: true, backendSupported: true, verbs: ['generate'], modalities: ['image'] },
@@ -73,16 +74,17 @@ const CLOUD = {
 async function main() {
   // ── 1. THE LIST ────────────────────────────────────────────────────────────
 
-  await check('AUTOMATIC first, then local chat models at or under 27B biggest first, then cloud', () => {
+  await check('AUTOMATIC first, then local chat models at or under 35B biggest first, then cloud', () => {
     const list = rule.jobModelChoices('pc', LOCAL, CLOUD, null);
     assert.strictEqual(list.server, 'pc');
     assert.deepStrictEqual(list.choices.map((c) => [c.kind, c.value]), [
       ['automatic', ''],
+      ['local', 'qwen4-35b-a3b'],
       ['local', 'qwen3.8-27b-4bit'],
       ['local', 'qwen3.5-9b'],
       ['cloud', 'anthropic/claude-sonnet-5-5'],
       ['cloud', 'openai/gpt-6'],
-    ], 'the 32B (over the ceiling), the uninstalled 4B, the embedder, the image-only reader and '
+    ], 'the 72B (over the ceiling), the uninstalled 4B, the embedder, the image-only reader and '
       + 'the model this backend cannot run must all be left out');
     assert.strictEqual(list.cloudNote, null);
   });
@@ -114,7 +116,7 @@ async function main() {
     assert.strictEqual(rule.defaultJobModel(list, 'anthropic/claude-sonnet-5-5'), 'anthropic/claude-sonnet-5-5');
     assert.strictEqual(rule.defaultJobModel(list, 'qwen3.5-9b'), 'qwen3.5-9b');
     assert.strictEqual(rule.defaultJobModel(list, ''), '', 'AUTOMATIC chosen last time is kept');
-    assert.strictEqual(rule.defaultJobModel(list, 'qwen3-32b'), '', 'a model not on THIS list is not the default');
+    assert.strictEqual(rule.defaultJobModel(list, 'qwen3-72b'), '', 'a model not on THIS list is not the default');
     assert.strictEqual(rule.defaultJobModel(list, undefined), '', 'first run is AUTOMATIC, never a cloud row');
   });
 
@@ -124,7 +126,7 @@ async function main() {
     models: [
       modelInfoRow('qwen3.5-9b', { params_b: 9 }),
       modelInfoRow('qwen3.8-27b-4bit', { params_b: 27 }),
-      modelInfoRow('qwen3-32b', { params_b: 32 }),
+      modelInfoRow('qwen3-72b', { params_b: 72 }),
     ],
     upstreamRows: [upstreamModelRow('anthropic/claude-sonnet-5-5', 'anthropic', { routed_for: ['clean'] })],
     upstreams: { anthropic: { listed_at: '2026-10-25T20:00:00Z', stale: false, error: null } },
@@ -281,13 +283,13 @@ async function main() {
       'GET /v1/resolve was asked although the job had chosen its model');
   });
 
-  await check('an AUTOMATIC cleanup asks the server for the biggest up to 27B, and runs that', async () => {
+  await check('an AUTOMATIC cleanup asks the server for the biggest up to 35B, and runs that', async () => {
     const before = sizing.settings.resolves.length;
     await assert.rejects(() => cleanText.cleanTextEpub({
       epubPath, outPath: path.join(work, 'out-auto.epub'), crucibleServer: venueName,
     }), /crucible_model_not_resident[\s\S]*"qwen3\.8-27b-4bit"/);
     assert.strictEqual(sizing.settings.resolves.length, before + 1);
-    assert.strictEqual(Number(sizing.settings.resolves[before].max_params_b), 27);
+    assert.strictEqual(Number(sizing.settings.resolves[before].max_params_b), 35);
   });
 
   await check('SOURCE PIN: the narration-text pass hands its row\'s chosenModel to cleanTextEpub', () => {

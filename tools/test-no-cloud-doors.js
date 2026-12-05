@@ -242,32 +242,29 @@ check('no source hardcodes a cloud model id', () => {
 /**
  * THE LEGACY LOCAL SPAWN LAYER'S OWN OLLAMA, and why it is not a provider.
  *
- * Two files still dial `localhost:11434`, and both belong to the layer that is
+ * One file still dials `localhost:11434`, and it belongs to the layer that is
  * deleted WHOLE after Owen's in-app pass (crucible PHASE15 §6,
- * `docs/CRUCIBLE_ROLLOUT_PLAN.md` §0b A2 — with ~250 GB of envs). Neither is a
- * text PROVIDER; neither is reachable from any AI door:
+ * `docs/CRUCIBLE_ROLLOUT_PLAN.md` §0b A2 — with ~250 GB of envs). It is not a
+ * text PROVIDER and is not reachable from any AI door:
  *
  *  · `gpu-arbiter.ts` — `unloadOllamaModel`/`unloadOllamaModels`. It EVICTS an
  *    Ollama the user happens to be running on this machine so the legacy
  *    narrator spawn can have the card. It asks nothing of a model and gets no
  *    text back; it is VRAM arbitration, and its caller is
  *    `parallel-tts-bridge.ts`.
- *  · `tts-number-normalizer-runner.ts` — the number pass that runs between the
- *    narration cut and that same spawn, on this machine's own model. Its
- *    request MOVED here from `ai-bridge.ts` rather than being kept alive in a
- *    bridge that no longer has providers: one owner, dying with the layer that
- *    needs it. Its only caller is `parallel-tts-bridge.ts`.
  *
- * They are NAMED here rather than left as a hole in the pattern, so that a
- * THIRD file dialling 11434 is a red test, and so that the day the layer goes
+ * `tts-number-normalizer-runner.ts` was the second, and left the list on
+ * 2026-12-05: the number pass asks Crucible now, like every other text act.
+ *
+ * It is NAMED here rather than left as a hole in the pattern, so that a
+ * second file dialling 11434 is a red test, and so that the day the layer goes
  * this list goes empty rather than quietly staying true.
  */
 const LEGACY_OLLAMA_FILES = [
   'electron/gpu-arbiter.ts',
-  'electron/tts-number-normalizer-runner.ts',
 ];
 
-check('no source dials an Ollama, except the legacy spawn layer\'s own two files', () => {
+check('no source dials an Ollama, except the legacy spawn layer\'s own file', () => {
   /*
    * THE PORT IS THE TEST, and the paths are only evidence.
    *
@@ -281,8 +278,8 @@ check('no source dials an Ollama, except the legacy spawn layer\'s own two files
    */
   const dialers = hits('11434').filter((f) => !LEGACY_OLLAMA_FILES.includes(f));
   assert.strictEqual(dialers.length, 0,
-    `these files name Ollama's port: ${dialers.join(', ')}. The only files allowed to dial one `
-    + `are ${LEGACY_OLLAMA_FILES.join(' and ')}, and they go with the legacy spawn layer.`);
+    `these files name Ollama's port: ${dialers.join(', ')}. The only file allowed to dial one `
+    + `is ${LEGACY_OLLAMA_FILES.join(' and ')}, and it goes with the legacy spawn layer.`);
   for (const needle of ['/api/generate', '/api/show']) {
     const withPort = new Set(hits('11434'));
     const where = hits(needle).filter((f) => !LEGACY_OLLAMA_FILES.includes(f) && withPort.has(f));

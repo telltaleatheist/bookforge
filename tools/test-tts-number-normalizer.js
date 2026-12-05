@@ -32,21 +32,22 @@
  * Every test drives the pass with a scripted `generate`, so the whole state
  * space is reachable with no GPU and no model loaded.
  *
- *   --live <model>
+ *   --live [model]
  *
- * runs the REAL Ollama path over the measured derailment fixture and prints an
+ * runs the REAL Crucible path over the measured derailment fixture and prints an
  * agreement table (what the model proposed, what the validator did with it).
  * It loads a model and takes the GPU — run it deliberately, never in the keeper
  * sweep. Example:
  *
- *   node tools/test-tts-number-normalizer.js --live qwen3.5:9b
+ *   node tools/test-tts-number-normalizer.js --live            (the model the app would use)
+ *   node tools/test-tts-number-normalizer.js --live qwen4-35b-a3b   (a candidate, by Crucible id)
  *
- *    --scripture <model>
+ *    --scripture [model]
 
  * runs the same real path over `tools/fixtures/scripture-readings.json` — the
  * sixty-six books, the deuterocanon and the readings measured off the
  * deathstalker corpus — and reports how many the model READ correctly. Also
- * Ollama-gated, also never in the keeper sweep. The offline half of scripture
+ * GPU-gated, also never in the keeper sweep. The offline half of scripture
  * (every reference DETECTED and left as printed) is in
  * tools/test-tts-number-rules.js and does run there.
  *
@@ -1337,8 +1338,7 @@ test('the model input labels the context and forbids editing it', async () => {
  *
  * This loads a model and takes the card. It is never part of the suite above and
  * never part of the keeper sweep — it exists so a reviewer can measure a
- * candidate model against the texts that derailed the 08-30 probe before
- * changing `ttsNumberNormalizerModel`.
+ * candidate model against the texts that derailed the 08-30 probe.
  */
 async function live(model) {
   if (FIXTURES === null) {
@@ -1346,15 +1346,15 @@ async function live(model) {
     process.exit(1);
   }
   const { loadNumberNormalizePrompt } = require(path.join(DIST, 'electron', 'ai-bridge.js'));
-  const { createOllamaNormalizerRunner } =
+  const { createCrucibleNormalizerRunner } =
     require(path.join(DIST, 'electron', 'tts-number-normalizer-runner.js'));
   const prompt = await loadNumberNormalizePrompt();
-  const runner = createOllamaNormalizerRunner(model);
+  const runner = await createCrucibleNormalizerRunner(model === undefined ? {} : { model });
   const longest = FIXTURES.map((f) => norm.buildNormalizerInput(f.text, null, null))
     .reduce((a, b) => (b.length > a.length ? b : a), '');
   runner.pinContextTo(prompt, longest);
 
-  console.log(`\nLIVE: ${model} over ${FIXTURES.length} measured texts\n`);
+  console.log(`\nLIVE: ${runner.model} over ${FIXTURES.length} measured texts\n`);
   const tally = {};
   try {
     for (const fixture of FIXTURES) {
@@ -1395,18 +1395,18 @@ async function live(model) {
  * as printed). THIS is the other half, and it needs a model: the reading is the
  * model's, so only a model can be judged for it.
  *
- * Ollama-gated on purpose. Without `--scripture <model>` nothing here runs and
+ * GPU-gated on purpose. Without `--scripture` nothing here runs and
  * nothing pretends to have run — the suite above says so by name.
  */
 async function scriptureProbe(model) {
   const evidence = JSON.parse(fs.readFileSync(
     path.join(__dirname, 'fixtures', 'scripture-readings.json'), 'utf8'));
   const { loadNumberNormalizePrompt } = require(path.join(DIST, 'electron', 'ai-bridge.js'));
-  const { createOllamaNormalizerRunner } =
+  const { createCrucibleNormalizerRunner } =
     require(path.join(DIST, 'electron', 'tts-number-normalizer-runner.js'));
   const { firstJsonObject } = require(path.join(DIST, 'electron', 'ai-cleanup-prepass.js'));
   const prompt = await loadNumberNormalizePrompt();
-  const runner = createOllamaNormalizerRunner(model);
+  const runner = await createCrucibleNormalizerRunner(model === undefined ? {} : { model });
   const longest = evidence.cases.map((c) => norm.buildNormalizerInput(c.in, null, null))
     .reduce((a, b) => (b.length > a.length ? b : a), '');
   runner.pinContextTo(prompt, longest);
@@ -1415,7 +1415,7 @@ async function scriptureProbe(model) {
   const flat = (text) => text.toLowerCase().replace(/[-\u2010-\u2015]/g, ' ')
     .replace(/\s+/g, ' ').trim();
 
-  console.log(`\nSCRIPTURE: ${model} over ${evidence.cases.length} references\n`);
+  console.log(`\nSCRIPTURE: ${runner.model} over ${evidence.cases.length} references\n`);
   let right = 0;
   const wrong = [];
   try {
@@ -1494,23 +1494,15 @@ test('a cardinal reading of a year stands ONLY beside a unit or a currency sign'
 (async () => {
   const scriptureAt = process.argv.indexOf('--scripture');
   if (scriptureAt >= 0) {
-    const model = process.argv[scriptureAt + 1];
-    if (!model) {
-      console.error('--scripture needs a model tag, e.g. --scripture qwen3.5:9b-q8_0');
-      process.exit(1);
-    }
-    await scriptureProbe(model);
+    const named = process.argv[scriptureAt + 1];
+    await scriptureProbe(named === undefined || named.startsWith('--') ? undefined : named);
     return;
   }
 
   const liveAt = process.argv.indexOf('--live');
   if (liveAt >= 0) {
-    const model = process.argv[liveAt + 1];
-    if (!model) {
-      console.error('--live needs a model tag, e.g. --live qwen3.5:9b');
-      process.exit(1);
-    }
-    await live(model);
+    const named = process.argv[liveAt + 1];
+    await live(named === undefined || named.startsWith('--') ? undefined : named);
     return;
   }
 

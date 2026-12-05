@@ -2376,17 +2376,15 @@ async function runBookText(args) {
     '--out', P(`${name}.vtt`), '--report', P('align-report.json'), '--rough-cache', P('transcript.json'),
     '--crucible-server', server, '--language', language], 'generate-sentences');
 
-  // 2. the render's AI cleanup (triaged), then hand the card back
-  let cleanupErr = null;
+  // 2. the render's AI cleanup (triaged). It gives the card back itself: each act
+  // holds its model under a lease released on success and failure alike, and
+  // Crucible unloads a model nothing holds (cli/clean-lines-step.js). The unload
+  // that followed here named qwen3.5-9b, whichever model the cleanup had used.
   try {
     await runCleanup({ vtt: P(`${name}.vtt`), out: P(`${name}_clean.vtt`), 'crucible-server': server, language });
-  } catch (e) { cleanupErr = e; }
-  await new Promise((resolve) => {
-    const c = spawn('python', [path.join(__dirname, 'bookforge-tts.py'), '--crucible-unload', '--server', server, '--model', 'qwen3.5-9b'],
-      { stdio: ['ignore', 'pipe', 'pipe'] });
-    c.on('error', () => resolve()); c.on('close', () => resolve());
-  });
-  if (cleanupErr) throw new Error(`book-text: the AI cleanup failed (the text is NOT training-ready): ${cleanupErr.message}`);
+  } catch (e) {
+    throw new Error(`book-text: the AI cleanup failed (the text is NOT training-ready): ${e.message}`);
+  }
 
   // 3. strict dialogue, on the cleaned text
   const dlg = P(`${name}_dialogue_strict_ids.txt`);

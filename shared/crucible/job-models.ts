@@ -33,8 +33,11 @@
  * Foundry's own dialogs offer the same list. Change both.
  */
 
-/** The ceiling, in billions of parameters, for every chat act. Owen: *"keep it at 27b as the max right now"*. */
-export const JOB_MODEL_CEILING_B = 27;
+/**
+ * The ceiling, in billions of parameters, for every chat act. 27 until 2026-12-05, then Owen: *"we should request the
+ * 35b when possible … if the 35b is available, thats the one that's used."* (qwen4-35b-a3b; decide stays on the 9B).
+ */
+export const JOB_MODEL_CEILING_B = 35;
 
 /** The value AUTOMATIC carries: no `chosenModel` on the request. */
 export const AUTOMATIC_JOB_MODEL = '';

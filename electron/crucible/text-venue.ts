@@ -282,12 +282,19 @@ export function processTextVenueHost(): TextVenueHost {
  * upstream account; a resolved model is always on the server's own card, so an
  * upstream is now the JOB's choice, named in its own modal
  * ({@link CrucibleTextActOptions.model}).
+ *
+ * 27 → 35 (Owen, 2026-12-05): *"we should request the 35b when possible … if
+ * the 35b is available, thats the one that's used. decide stays with the 9b."*
+ * Crucible measured qwen4-35b-a3b ahead of the 27B on speed and quality
+ * (crucible docs/MEASUREMENTS.md, 2026-12-04/05). The ceiling is still a
+ * ceiling: a server without the 35B, or whose card cannot hold it, answers the
+ * biggest model under it that it can run, exactly as before.
  */
 export const TEXT_ACT_CEILING_B: Readonly<Record<CrucibleTextAct, number>> = {
-  clean: 27,
-  translate: 27,
-  simplify: 27,
-  analysis: 27,
+  clean: 35,
+  translate: 35,
+  simplify: 35,
+  analysis: 35,
 };
 
 /**

@@ -39,7 +39,6 @@
 const assert = require('assert');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
-const http = require('http');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
@@ -148,7 +147,8 @@ function modelRow(id, resident) {
  * can be written after the door module has been required.
  */
 async function startVenue() {
-  const settings = settingsRoutes({});
+  // The server resolves the act to what it serves: this fake serves one model.
+  const settings = settingsRoutes({ resolveModelFor: () => CRUCIBLE_CLEAN_MODEL });
   const sessions = sessionRoutes();
   const fake = await startFakeCrucible(async (req, res, ctx) => {
     if (ctx.url.pathname === '/v1/models' && req.method === 'GET') {
@@ -321,29 +321,6 @@ function writeFixtureEpub(outPath, sentence) {
   ]);
 }
 
-/** The smallest model ollama is holding at `endpoint`, or null when it is not up. */
-function ollamaSmallestModel(endpoint) {
-  return new Promise((resolve) => {
-    const url = new URL('/api/tags', endpoint);
-    const request = http.get(url, { timeout: 2000 }, (response) => {
-      if (response.statusCode !== 200) { response.resume(); resolve(null); return; }
-      let body = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk) => { body += chunk; });
-      response.on('end', () => {
-        try {
-          const models = JSON.parse(body).models;
-          if (!Array.isArray(models) || models.length === 0) { resolve(null); return; }
-          const smallest = models.slice().sort((a, b) => (a.size ?? 0) - (b.size ?? 0))[0];
-          resolve(typeof smallest.name === 'string' ? smallest.name : null);
-        } catch { resolve(null); }
-      });
-    });
-    request.on('timeout', () => { request.destroy(); resolve(null); });
-    request.on('error', () => resolve(null));
-  });
-}
-
 function writeAppSettings(settings) {
   const userData = process.platform === 'darwin'
     ? path.join(FAKE_APPDATA, 'Library', 'Application Support', 'BookForge')
@@ -382,153 +359,24 @@ test('the sidecars are named where the engine writes them', () => {
   assert.strictEqual(door.cleanTextBankPath(out), `${path.resolve(out)}.clean-bank.jsonl`);
 });
 
-test('BOTH halves are the hosted press\'s, out of the one settings file', async () => {
+test('the argv names the Crucible endpoint and model, and nothing from app-settings', () => {
   /*
-   * `defaultLlmModel` IS NOT THIS PASS'S SETTING — it seeds translate, simplify
-   * and analyse. Clean text has its OWN persisted key, `cleanTextModel` (Owen,
-   * 2026-09-08), read out of the same `app-settings.json` the hosted dialog
-   * seeds from, so the two doors cannot run a cleanup against different models.
-   * Measured 2026-09-08: the 27b `defaultLlmModel` names runs ~9 blocks/min
-   * against ~50 on the declared default.
+   * The door used to read Foundry's app-settings (`cleanTextModel`, `ollamaUrl`,
+   * `vllmUrl`, `llmServer`) and report them as what ran, though every run since
+   * 2026-09-15 went to a Crucible that overrode both. Owen, 2026-12-05: a model
+   * named by default is a bug. So the argv takes the venue's endpoint and model,
+   * `--model` is always on the line, and there is no `--server` (foundry 646e8a1).
    */
-  const dir = path.join(ROOT, 'settings');
-  fs.mkdirSync(dir, { recursive: true });
-
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    defaultLlmModel: 'qwen3.8:14b', ollamaUrl: 'http://nas:11434/',
-  }), 'utf8');
-  const read = await door.cleanTextEngineSettingsIn(dir);
-  assert.strictEqual(read.model, 'qwen3.5:9b-q8_0', 'defaultLlmModel must NOT reach this pass');
-  assert.ok(/declared default/.test(read.source), read.source);
-  // The trailing slash goes, exactly as `clampOllamaUrl` drops it there, so the
-  // two doors send byte-identical `--endpoint` values.
-  assert.strictEqual(read.endpoint, 'http://nas:11434');
-
-  // The setting itself — what Foundry's Settings → Clean text model writes.
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    defaultLlmModel: 'qwen3.8:14b', cleanTextModel: 'qwen3.5:9b-bf16',
-    ollamaUrl: 'http://nas:11434/',
-  }), 'utf8');
-  const stated = await door.cleanTextEngineSettingsIn(dir);
-  assert.strictEqual(stated.model, 'qwen3.5:9b-bf16');
-  assert.ok(/cleanTextModel/.test(stated.source), stated.source);
-
-  // A file that is not there, and one that is not JSON, are what Foundry itself
-  // reads as its own defaults — so this answers with what the hosted press would
-  // actually run rather than with a refusal about a file the user never made.
-  const empty = await door.cleanTextEngineSettingsIn(path.join(ROOT, 'settings-none'));
-  assert.strictEqual(empty.model, 'qwen3.5:9b-q8_0');
-  assert.strictEqual(empty.endpoint, 'http://localhost:11434');
-  assert.ok(/could not be read/.test(empty.source), empty.source);
-
-  // A tag with whitespace in it is not a tag, and a non-http URL is not an
-  // endpoint. Both are the clamps' own answers, mirrored.
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    cleanTextModel: 'two words', ollamaUrl: 'file:///etc/passwd',
-  }), 'utf8');
-  const clamped = await door.cleanTextEngineSettingsIn(dir);
-  assert.strictEqual(clamped.model, 'qwen3.5:9b-q8_0');
-  assert.strictEqual(clamped.endpoint, 'http://localhost:11434');
-});
-
-test('llmServer still picks the PAIR OF KEYS, and empty is a real model', async () => {
-  /*
-   * Foundry 19f5e70 kept BOTH servers' settings side by side so flipping back
-   * cost no retyping: `llmServer` picks, `vllmUrl`/`vllmModel` are one pair,
-   * `ollamaUrl`/`cleanTextModel` the other. `646e8a1` (v1.3.0) deleted the second
-   * DIALECT and the `--server` flag, but not the two stored pairs — Foundry's own
-   * Settings row still writes them and is theirs to retire — so the key outlives
-   * its own name as a pure key selector, and `CleanTextEngineSettings` no longer
-   * carries a `server` field for anything to branch on. This door mirrors
-   * `clean-dialog.add()` field for field, exactly as cli/clean-step.js does.
-   */
-  const dir = path.join(ROOT, 'settings-vllm');
-  fs.mkdirSync(dir, { recursive: true });
-
-  // The DEFAULT shape: server chosen, model left empty. Empty means "whatever it
-  // is serving", which the engine resolves from /v1/models and records.
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    llmServer: 'vllm',
-    vllmUrl: 'http://localhost:8300/v1/',
-    vllmModel: '',
-    // The Ollama pair is still there and must NOT be read under vllm.
-    cleanTextModel: 'qwen3.5:9b-q8_0', ollamaUrl: 'http://localhost:11434',
-  }), 'utf8');
-  const chosen = await door.cleanTextEngineSettingsIn(dir);
-  assert.strictEqual(chosen.server, undefined,
-    'the server KIND is retired (foundry 646e8a1); nothing may branch on it');
-  assert.ok(/vllmUrl\/vllmModel chosen by/.test(chosen.source), chosen.source);
-  assert.strictEqual(chosen.model, '', 'an empty vllmModel is a VALUE, not a missing one');
-  // The trailing slash goes, exactly as `clampOllamaUrl` drops it there.
-  assert.strictEqual(chosen.endpoint, 'http://localhost:8300/v1');
-  assert.ok(/whatever it is serving/.test(chosen.source), chosen.source);
-
-  // NEVER `--model ""`. The engine would take an empty name as a name.
-  const argv = door.cleanTextArgs('/in.epub', '/out.epub', chosen);
-  assert.deepStrictEqual(argv, [
-    'clean-text', '--epub', '/in.epub', '--out', '/out.epub',
-    '--endpoint', 'http://localhost:8300/v1',
-    // The Clean text box as it opens (Owen, 2026-09-29), spelled on the line.
-    '--remove-references', 'on',
-  ]);
-  assert.strictEqual(argv.includes('--model'), false, 'an empty model is OMITTED');
-
-  // A served name typed into the field IS passed, and only ADDS a check.
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    llmServer: 'vllm', vllmUrl: 'http://localhost:8300/v1', vllmModel: 'Qwen3.5-9B-bf16',
-  }), 'utf8');
-  const named = await door.cleanTextEngineSettingsIn(dir);
-  assert.strictEqual(named.model, 'Qwen3.5-9B-bf16');
-  assert.deepStrictEqual(door.cleanTextArgs('/in.epub', '/out.epub', named).slice(-6),
-    ['--endpoint', 'http://localhost:8300/v1', '--model', 'Qwen3.5-9B-bf16', '--remove-references', 'on']);
-
-  // A name with a space in it is a name no server has: `clampServedModel` reads it
-  // as empty rather than as a tag default — the one place it must NOT behave like
-  // `clampModelTag`.
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    llmServer: 'vllm', vllmModel: 'two words',
-  }), 'utf8');
-  const clamped = await door.cleanTextEngineSettingsIn(dir);
-  assert.strictEqual(clamped.model, '');
-  // Foundry's OWN default vLLM endpoint, mirrored — port 8000, which on this
-  // machine is its READING server. BookForge says so rather than substituting.
-  assert.strictEqual(clamped.endpoint, 'http://localhost:8000/v1');
-});
-
-test('an absent llmServer reads the ollamaUrl pair, and the argv names one door', async () => {
-  const dir = path.join(ROOT, 'settings-ollama-argv');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'app-settings.json'), JSON.stringify({
-    cleanTextModel: 'qwen3.5:9b-bf16', ollamaUrl: 'http://nas:11434',
-  }), 'utf8');
-  const settings = await door.cleanTextEngineSettingsIn(dir);
-  assert.ok(/ollamaUrl\/cleanTextModel chosen by/.test(settings.source), settings.source);
-  /*
-   * NO `--server` IN EITHER DIRECTION. It is not that `ollama` was the engine's
-   * default and therefore unwritten (the 19f5e70 rule): `646e8a1` deleted the
-   * flag, so writing it at all would be `foundry: unknown option --server`.
-   */
-  assert.deepStrictEqual(door.cleanTextArgs('/in.epub', '/out.epub', settings), [
-    'clean-text', '--epub', '/in.epub', '--out', '/out.epub',
-    '--endpoint', 'http://nas:11434', '--model', 'qwen3.5:9b-bf16',
-    '--remove-references', 'on',
-  ]);
-});
-
-test('the keep-warm minutes are Foundry\'s key, with Foundry\'s ceiling', async () => {
-  const dir = path.join(ROOT, 'settings-warm');
-  fs.mkdirSync(dir, { recursive: true });
-  const read = async (value) => {
-    fs.writeFileSync(path.join(dir, 'app-settings.json'),
-      JSON.stringify({ keepServerWarmMinutes: value }), 'utf8');
-    return (await door.cleanTextEngineSettingsIn(dir)).keepWarmMinutes;
-  };
-  assert.strictEqual(await read(undefined), 0, '0 — stop as soon as the work drains');
-  assert.strictEqual(await read(5), 5);
-  assert.strictEqual(await read(-3), 0);
-  // "Never indefinite" needs a number to be true: KEEP_WARM_MAX_MINUTES is 240.
-  assert.strictEqual(await read(10_000), 240);
-  assert.strictEqual(await read('an hour'), 0);
+  assert.deepStrictEqual(
+    door.cleanTextArgs('/in.epub', '/out.epub', { endpoint: 'http://pc:7100/v1/openai', model: 'qwen4-35b-a3b' }),
+    [
+      'clean-text', '--epub', '/in.epub', '--out', '/out.epub',
+      '--endpoint', 'http://pc:7100/v1/openai', '--model', 'qwen4-35b-a3b',
+      // The Clean text box as it opens (Owen, 2026-09-29), spelled on the line.
+      '--remove-references', 'on',
+    ]);
+  assert.strictEqual(typeof door.cleanTextEngineSettingsIn, 'undefined',
+    'the app-settings reader is gone; a run names what Crucible resolved');
 });
 
 test('--out equal to --epub is refused HERE, before any spawn', async () => {
@@ -586,8 +434,10 @@ test('the engine REFUSES a book with none of its stamps, and the door says so ve
     (err) => {
       // The whole spawn path ran: the floor passed, the argv was accepted, the
       // engine read the file and refused it, and its own sentence — which names
-      // the remedy — reached the caller instead of a paraphrase.
-      assert.ok(/foundry clean-text exited/.test(err.message), err.message);
+      // the remedy — reached the caller instead of a paraphrase. Since the book's
+      // context is measured before the model loads (2026-11-12), the engine's
+      // first look at the file is that measuring run, so that is where it refuses.
+      assert.ok(/not a foundry-converted book/.test(err.message), err.message);
       assert.ok(/epub-stamp/.test(err.message),
         `the engine's remedy must survive to the user: ${err.message}`);
       return true;
@@ -704,9 +554,10 @@ test('a REAL cleanup stamps the book, and this app\'s own gate reads it', async 
    * because a shared ollama was loading somebody else's model is a keeper people
    * learn to ignore, and retrying it would be a band-aid over a real answer.
    *
-   * So it runs when it is ASKED for: `BOOKFORGE_CLEAN_TEXT_LIVE=1`, with
-   * `BOOKFORGE_CLEAN_TEXT_MODEL` naming a tag when the smallest one ollama holds
-   * is not the one you want. The deterministic half of the same wire — a stamped
+   * So it runs when it is ASKED for: `BOOKFORGE_CLEAN_TEXT_LIVE=1`, on the
+   * Crucible the routing record answers with, and the model that server resolves
+   * for the `clean` act — or `BOOKFORGE_CLEAN_TEXT_MODEL` naming a Crucible id
+   * to measure a candidate. The deterministic half of the same wire — a stamped
    * book admitted, walked and carried to the model — is the case above, and it
    * is what the gate rests on.
    */
@@ -714,21 +565,10 @@ test('a REAL cleanup stamps the book, and this app\'s own gate reads it', async 
     console.log(
       '      SKIPPED BY NAME — the live leg loads a real model and its runtime is the machine\'s, '
       + 'not this repo\'s. Run it with BOOKFORGE_CLEAN_TEXT_LIVE=1 (and optionally '
-      + 'BOOKFORGE_CLEAN_TEXT_MODEL=<tag>).');
+      + 'BOOKFORGE_CLEAN_TEXT_MODEL=<crucible model id>).');
     return;
   }
-  const endpoint = 'http://localhost:11434';
   const named = process.env.BOOKFORGE_CLEAN_TEXT_MODEL?.trim();
-  const model = named || await ollamaSmallestModel(endpoint);
-  if (model === null) {
-    // BY NAME, and not silently: a machine with no ollama cannot answer this,
-    // and pretending it passed would be worse than saying it was not asked.
-    console.log(
-      '      SKIPPED — ollama is not answering at http://localhost:11434, or holds no model. '
-      + 'Start it (and pull one) to run the live leg of this keeper.');
-    return;
-  }
-  writeAppSettings({ cleanTextModel: model, ollamaUrl: endpoint });
 
   const printed = path.join(ROOT, 'live.epub');
   writeFixtureEpub(printed, 'On 23/3/1933 the committee approved $5,000.');
@@ -749,15 +589,16 @@ test('a REAL cleanup stamps the book, and this app\'s own gate reads it', async 
       outPath: cleaned,
       signal: stop.signal,
       onProgress: (done, total) => seen.push(`${done}/${total}`),
+      ...(named ? { chosenModel: named } : {}),
     });
   } finally {
     clearTimeout(timer);
   }
 
   assert.ok(seen.length > 0, 'the door saw no `clean-text: N/M` line to draw a bar from');
-  assert.strictEqual(outcome.settings.model, model,
-    'it ran the model cleanTextModel named');
-  assert.strictEqual(outcome.settings.endpoint, endpoint);
+  if (named) assert.strictEqual(outcome.ran.model, named, 'it ran the model the job named');
+  else assert.ok(outcome.ran.model.length > 0, 'it reports the model the server resolved');
+  assert.ok(/\/v1\/openai$/.test(outcome.ran.endpoint), outcome.ran.endpoint);
 
   // The receipt: the shape the ledger row is written from.
   assert.strictEqual(outcome.receipt.punctuationSpec, outcome.stamp.punctuationSpec);

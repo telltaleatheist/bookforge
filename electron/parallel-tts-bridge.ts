@@ -6659,9 +6659,9 @@ export interface NarrationPrepOptions {
   textCleanup: NarrationTextCleanupChoice;
   /**
    * The model, INJECTED — `tts-number-normalizer.ts`'s own doctrine, one level
-   * up. Production omits it and the door builds the Ollama runner from the
-   * Settings tag; a test passes a scripted runner and reaches both branches of
-   * the format routing with no GPU and no model loaded.
+   * up. Production omits it and the door builds the Crucible runner, which asks
+   * the server for its model for the `clean` act; a test passes a scripted runner
+   * and reaches both branches of the format routing with no GPU and no model loaded.
    */
   numberRunner?: NumberNormalizerRunner;
 }
@@ -7120,16 +7120,15 @@ export function narrationCutsDir(): string {
   return path.join(narratorScratchRoot(), 'narration-cuts');
 }
 
-/** The caller's runner, or the live Ollama one built from the Settings tag. */
+/** The caller's runner, or the live one: Crucible's model for the `clean` act. */
 async function narrationNumberRunner(
   opts: NarrationPrepOptions,
 ): Promise<NumberNormalizerRunner> {
   if (opts.numberRunner !== undefined) return opts.numberRunner;
-  const { createOllamaNormalizerRunner, numberNormalizerModel } =
-    await import('./tts-number-normalizer-runner.js');
-  // Read ONCE and carried, because the tag is part of the cache path — a run that
-  // read it twice could name the copy after one model and make it with another.
-  return createOllamaNormalizerRunner(numberNormalizerModel());
+  const { createCrucibleNormalizerRunner } = await import('./tts-number-normalizer-runner.js');
+  // The model is decided ONCE and carried, because it is part of the cache path —
+  // a run that decided twice could name the copy after one model and make it with another.
+  return createCrucibleNormalizerRunner();
 }
 
 /** The prep bar, throttled — the same sink for a book and for a text file. */

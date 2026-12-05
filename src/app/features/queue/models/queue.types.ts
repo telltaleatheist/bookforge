@@ -434,7 +434,7 @@ export interface TranslationJobConfig {
   /**
    * The model a person chose for this job in its own window (Owen, 2026-10-25):
    * a local Crucible id, or `<upstream>/<model>` for a cloud account. Absent is
-   * AUTOMATIC — the biggest chat model that fits, up to 27B — which is also what
+   * AUTOMATIC — the biggest chat model that fits, up to 35B — which is also what
    * a row saved before the field existed means.
    */
   chosenModel?: string;
@@ -763,7 +763,7 @@ export interface BookAnalysisConfig {
   /**
    * The model a person chose for this job in its own window (Owen, 2026-10-25):
    * a local Crucible id, or `<upstream>/<model>` for a cloud account. Absent is
-   * AUTOMATIC — the biggest chat model that fits, up to 27B — which is also what
+   * AUTOMATIC — the biggest chat model that fits, up to 35B — which is also what
    * a row saved before the field existed means.
    */
   chosenModel?: string;

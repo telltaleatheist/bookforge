@@ -688,7 +688,7 @@ export class AiSetupWizardComponent implements OnInit {
    * runs on the model its window chose (Owen: *"put the option the user can
    * pick in a dropdown on the modal that configures the job"*), so "can this
    * engine clean" means "would that dropdown offer anything real" — at least
-   * one local chat model up to 27B, or one cloud model an account on the engine
+   * one local chat model up to 35B, or one cloud model an account on the engine
    * serves (`jobModelChoices`, shared/crucible/job-models.ts).
    */
   readonly canClean = computed(() => {

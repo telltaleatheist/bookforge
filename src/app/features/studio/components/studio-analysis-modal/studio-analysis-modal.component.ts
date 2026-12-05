@@ -222,7 +222,7 @@ export class StudioAnalysisModalComponent {
    * THE MODEL IS A CONTROL AGAIN (Owen, 2026-10-25): *"put the option the user
    * can pick in a dropdown on the modal that configures the job"*. The engine's
    * per-class record no longer owns a text job's model; the job carries the
-   * choice as `chosenModel` ('' = AUTOMATIC, the biggest that fits up to 27B).
+   * choice as `chosenModel` ('' = AUTOMATIC, the biggest that fits up to 35B).
    */
   readonly chosenModel = signal<string>('');
 

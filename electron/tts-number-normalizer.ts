@@ -228,23 +228,6 @@ export { sitsInCitation, bareWord };
  */
 export const NORMALIZER_VERSION = 'n19';
 
-/**
- * The model this pass uses when the setting is absent.
- *
- * A DECLARED DEFAULT, not a fallback: `ttsNumberNormalizerModel` is a preference
- * with no correct "missing" value, and every install that has never opened
- * Settings has it missing. That is different in kind from a required value that
- * went missing — the case the no-fallbacks rule is about — where substituting
- * anything hides the bug. Declared once, here, so the tag in a cache path, the
- * tag in an error message and the tag the request carries are one string.
- *
- * qwen3.5:9b-q8_0 (10 GB) is the Q8 build of the model Owen pulled on 2026-09-02
- * — the Q4_K_M used 9 GB of a 24 GB card, so Owen moved it up one step
- * ("it can probably go up one step"); qwen3.8:27b is the heavier
- * option and is set by typing it into Settings, not by editing this line.
- */
-export const DEFAULT_NORMALIZER_MODEL = 'qwen3.5:9b-q8_0';
-
 /** How much of the model's answer to keep in the record when it will not parse. */
 const RAW_ANSWER_EXCERPT = 600;
 

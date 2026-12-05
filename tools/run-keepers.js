@@ -434,7 +434,7 @@ const SUITES = [
   'test-crucible-text-acts',
   // A TEXT JOB CHOOSES ITS OWN MODEL (Owen, 2026-10-25: "put the option the user
   // can pick in a dropdown on the modal that configures the job"). The list
-  // (AUTOMATIC, local chat models up to 27B, then cloud rows), the door that
+  // (AUTOMATIC, local chat models up to 35B, then cloud rows), the door that
   // reads it off a fake 2.0.31 server, and the choice carried onto the row and
   // into the cleanup — each link fails silently when broken: the server's own
   // pick simply runs instead of the person's.

@@ -148,7 +148,7 @@ export interface PassJobConfig {
    * or `<upstream>/<model>` for a cloud account. `narration-text` only.
    *
    * Absent is AUTOMATIC — the biggest chat model that fits the server's card,
-   * up to 27B — and that is also what a row queued before the field existed
+   * up to 35B — and that is also what a row queued before the field existed
    * means. Never `''`: the planner drops an empty value rather than storing it.
    */
   chosenModel?: string;
@@ -165,7 +165,7 @@ export interface ChainPassRequest {
    * or `<upstream>/<model>` for a cloud account. `narration-text` only.
    *
    * Absent is AUTOMATIC — the biggest chat model that fits the server's card,
-   * up to 27B — and that is also what a row queued before the field existed
+   * up to 35B — and that is also what a row queued before the field existed
    * means. Never `''`: the planner drops an empty value rather than storing it.
    */
   chosenModel?: string;

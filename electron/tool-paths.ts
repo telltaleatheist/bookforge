@@ -164,18 +164,9 @@ export interface ToolPathsConfig {
   // tower falls back to eager attention over ~3,450 patches. So this is an
   // opt-in pointer at an env the user already built, never a managed download.
 
-
-  /**
-   * The Ollama model that reads printed numbers as spoken words for narration
-   * (electron/tts-number-normalizer.ts). A tag, e.g. `qwen3.5:9b-q8_0`.
-   *
-   * ABSENT means the normalizer's own `DEFAULT_NORMALIZER_MODEL` — a DECLARED
-   * default for a preference nobody has expressed, which is a different thing
-   * from a required value that went missing. The default is declared once, in
-   * the normalizer, so the tag in a cache path and the tag in an error message
-   * are the same string; this key is the override.
-   */
-  ttsNumberNormalizerModel?: string;
+  // `ttsNumberNormalizerModel` (an Ollama tag for the number pass) is gone, 2026-12-05:
+  // the pass asks Crucible for its model like every other text act. A saved
+  // tool-paths.json that still carries the key is read without it.
 }
 
 interface ToolPathsState {

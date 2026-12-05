@@ -7,117 +7,43 @@
  * This file is the one place that dials a model, so the test never loads it and
  * never risks a request going out.
  *
- * ── IT OWNS ITS OWN OLLAMA DOOR NOW, AND THAT IS THE POINT ────────────────
+ * ── IT ASKS CRUCIBLE, LIKE EVERY OTHER TEXT ACT (2026-12-05) ─────────────────
  *
- * It used to borrow `generateEditListWithOllama` from `ai-bridge.ts`. Phase 15
- * (crucible `docs/PHASE15-HOST.md` §5.3) took Ollama out of BookForge as a
- * PROVIDER: an Ollama server is an upstream the ENGINE is configured with, and
- * no text door in this app dials one any more.
+ * It used to dial this machine's own Ollama (`localhost:11434`) for a tag named
+ * in Settings, or `qwen3.5:9b-q8_0` when none was. That was the last text door
+ * in the app that went around Crucible, and it named a model: on a machine with
+ * no Ollama, or without that tag, narrating a `.txt` failed. Owen, 2026-12-05:
+ * *"nothing should use the 27b by name. it should request the largest available
+ * model … if something names it explcitiy, thats a bug"* — and *"we can fix it
+ * all"*.
  *
- * This pass is the exception, and it is an exception because of WHO IT SERVES,
- * not because of what it talks to. It runs between the narration cut and the
- * LEGACY narrator spawn (`parallel-tts-bridge.ts`, its only caller), on this
- * machine's own model, with the GPU arbiter evicting it before e2a takes the
- * card. It belongs to the legacy local spawn layer, which is deleted whole
- * after Owen's in-app pass (crucible PHASE15 §6, `docs/CRUCIBLE_ROLLOUT_PLAN.md`
- * A2) — and the request it makes therefore MOVED here rather than being kept
- * alive in a bridge that no longer has providers. One owner, and it dies with
- * the layer that needs it.
- *
- * What moved is the minimum: one non-streaming `/api/generate`, the
- * `think:false` capability probe (qwen3.5 is a thinking model and would
- * otherwise spend the whole budget on reasoning this pass throws away), and
- * `extractAnswer`, which is not an Ollama thing and stays where it is.
+ * So the pass is a `clean` act now, placed and sized the way the cleanup is: the
+ * server is the routing record's ({@link decideWhereTextActRuns}), the model is
+ * the one that server names for this app's ceiling on the act ({@link modelForAct}),
+ * and the model is held by a session sized to the longest request this pass will
+ * send, released before the pass returns.
  */
+import { CrucibleBusy, CrucibleUnreachable } from '@crucible/client';
+
 import { estimateNumCtxForBudget, extractAnswer } from './ai-bridge.js';
-import { getConfig } from './tool-paths.js';
-import { DEFAULT_NORMALIZER_MODEL } from './tts-number-normalizer.js';
+import { asSessionWait, takeCrucibleLease, type CrucibleLease } from './crucible/lease.js';
+import { CRUCIBLE_CLIENT_NAME, crucibleClientFor } from './crucible/servers.js';
+import { isUpstreamModelId } from './crucible/text-acts.js';
+import { decideWhereTextActRuns, modelForAct, processTextVenueHost } from './crucible/text-venue.js';
+import { CRUCIBLE_BATCH_QUEUE } from '../shared/crucible/server-queue.js';
 import type { NumberNormalizerRunner } from './tts-number-normalizer.js';
 
-/**
- * The Ollama this pass dials. Not configurable, and deliberately so: the pass
- * is a local-GPU pass by design and there is no provider to choose.
- */
-const LEGACY_OLLAMA_BASE_URL = 'http://localhost:11434';
+/** What the server shows this work as: the narration text pass is a cleanup. */
+const ACT = 'clean';
 
 /**
- * Does this model know `think`?
- *
- * A thinking model handed no `think:false` spends a 2048-token budget on a
- * chain of thought this pass discards, and answers nothing. A model that does
- * NOT know the field refuses the request outright if it is sent. So it is
- * ASKED — `/api/show`'s capabilities — rather than guessed from the tag, and
- * an unreadable answer sends nothing, which is the behaviour a model without
- * the field needs.
- */
-async function thinkFieldsFor(model: string): Promise<{ think?: false }> {
-  const response = await fetch(`${LEGACY_OLLAMA_BASE_URL}/api/show`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model }),
-  });
-  if (!response.ok) return {};
-  const data = await response.json() as { capabilities?: unknown };
-  const capabilities = data.capabilities;
-  return Array.isArray(capabilities) && capabilities.includes('thinking') ? { think: false } : {};
-}
-
-/**
- * One edit-list request: a JSON answer, extracted.
- *
- * `numCtx` is the caller's, sized once with `estimateNumCtxForBudget`, because
- * Ollama reloads the runner on ANY num_ctx change and a per-passage estimate
- * would churn a 6-17 GB model in and out between paragraphs.
- */
-async function askLegacyOllama(
-  model: string,
-  systemPrompt: string,
-  input: string,
-  options: { numCtx: number; numPredict: number; temperature: number; abortSignal?: AbortSignal },
-): Promise<string> {
-  const response = await fetch(`${LEGACY_OLLAMA_BASE_URL}/api/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      system: systemPrompt,
-      prompt: input,
-      stream: false,
-      ...(await thinkFieldsFor(model)),
-      keep_alive: '5m',
-      options: {
-        temperature: options.temperature,
-        num_ctx: options.numCtx,
-        num_predict: options.numPredict,
-      },
-    }),
-    ...(options.abortSignal ? { signal: options.abortSignal } : {}),
-  });
-  if (!response.ok) {
-    throw new Error(
-      `The number-normalization model refused the request (${response.status} `
-      + `${response.statusText}). ${model} is asked on ${LEGACY_OLLAMA_BASE_URL}, which is this `
-      + 'machine\'s own Ollama.',
-    );
-  }
-  const data = await response.json() as { response?: unknown };
-  if (typeof data.response !== 'string') {
-    throw new Error('The number-normalization model answered without a `response` field.');
-  }
-  return extractAnswer(data.response, model);
-}
-
-/**
- * num_predict for one passage.
+ * Tokens for one answer.
  *
  * The answer is a handful of `{find, replace}` pairs and nothing else — no
- * in-band thinking, because the pass sends `think:false` to a thinking model —
- * so this is sized for the JSON alone with room for a paragraph that is one long
- * list of dates. `EDITLIST_NUM_PREDICT`'s 6144 is a budget for cogito's
- * chain-of-thought and would size every window three times larger than this pass
- * needs, at a cost paid on every request.
+ * thinking, because the request turns it off — so this is sized for the JSON
+ * alone, with room for a paragraph that is one long list of dates.
  */
-const NUMBER_NUM_PREDICT = 2048;
+const NUMBER_MAX_TOKENS = 2048;
 
 /**
  * Temperature ZERO, and not the cleanup pass's 0.1.
@@ -130,54 +56,108 @@ const NUMBER_NUM_PREDICT = 2048;
 const NUMBER_TEMPERATURE = 0;
 
 /**
- * The model tag this pass will use: the Settings value, or the declared default.
- *
- * The tag is read ONCE per job and carried, because it is part of the cache
- * path — a run that read it twice could name the copy after one model and make
- * it with another.
+ * WEATHER ON ONE REQUEST IS RETRIED (the glossary's budget): four tries over
+ * ~14 s. Past it the error stands, and the pass's own transport rule decides.
  */
-export function numberNormalizerModel(): string {
-  const stated = getConfig().ttsNumberNormalizerModel;
-  if (typeof stated === 'string' && stated.trim() !== '') return stated.trim();
-  return DEFAULT_NORMALIZER_MODEL;
+const WEATHER_TRIES = 4;
+const WEATHER_BACKOFF_MS = [2_000, 4_000, 8_000];
+
+function isWeather(err: unknown): boolean {
+  if (err instanceof CrucibleUnreachable || err instanceof CrucibleBusy) return true;
+  const status = (err as { status?: unknown })?.status;
+  return typeof status === 'number' && (status === 502 || status === 503 || status === 504);
 }
 
-/** The live runner: Ollama for the answers, the GPU arbiter for the VRAM. */
-export function createOllamaNormalizerRunner(
-  model: string,
-  abortSignal?: AbortSignal,
-): NumberNormalizerRunner {
-  // Sized on the first (and only) `pinContextTo`, then pinned for the book. Left
-  // at 0 until then so a request made before sizing is a loud failure rather
-  // than a quiet window of the wrong size.
-  let numCtx = 0;
+/** Where the pass runs and what answers it. `model` is named only by a probe measuring a candidate. */
+export interface CrucibleNormalizerOptions {
+  /** A registered server's name; absent takes the routing record's first reachable one. */
+  server?: string;
+  /** A Crucible model id. Absent asks the server for this app's model for the act. */
+  model?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * THE LIVE RUNNER: the venue and the model decided once, before the first
+ * request, because the model id is part of the cache path — a run that decided
+ * twice could name the copy after one model and make it with another.
+ */
+export async function createCrucibleNormalizerRunner(
+  options: CrucibleNormalizerOptions = {},
+): Promise<NumberNormalizerRunner> {
+  const host = processTextVenueHost();
+  const { server } = await decideWhereTextActRuns(options.server, host);
+  const model = options.model ?? await modelForAct(server, ACT, host);
+  const signal = options.signal ?? new AbortController().signal;
+
+  // Sized on `pinContextTo`, then the session opens on the first request at that size.
+  let contextTokens: number | null = null;
+  let lease: CrucibleLease | null = null;
+  let opening: Promise<void> | null = null;
+
+  const hold = (): Promise<void> => {
+    if (isUpstreamModelId(model)) return Promise.resolve(); // an upstream has no card to hold
+    if (opening === null) {
+      opening = (async () => {
+        try {
+          lease = await takeCrucibleLease({
+            server, kind: 'model', id: model, act: ACT, signal,
+            ...(contextTokens === null ? {} : { contextTokens }),
+            onLog: (line) => console.log(`[TTS-NUMBERS] ${line}`),
+          });
+        } catch (err) {
+          throw asSessionWait(err, server, ACT);
+        }
+      })();
+    }
+    return opening;
+  };
+
   return {
     model,
     pinContextTo(systemPrompt: string, longestInput: string): void {
-      numCtx = estimateNumCtxForBudget(systemPrompt, longestInput, NUMBER_NUM_PREDICT, model);
+      contextTokens = estimateNumCtxForBudget(systemPrompt, longestInput, NUMBER_MAX_TOKENS, model);
     },
     async generate(input: string, systemPrompt: string): Promise<string> {
-      if (numCtx === 0) {
+      if (contextTokens === null) {
         throw new Error(
           'The number-normalization pass asked the model a question before sizing its context '
-          + 'window. This is a bug in the pass, not something you did.'
+          + 'window. This is a bug in the pass, not something you did.',
         );
       }
-      return askLegacyOllama(model, systemPrompt, input, {
-        numCtx, numPredict: NUMBER_NUM_PREDICT, temperature: NUMBER_TEMPERATURE, abortSignal,
-      });
+      await hold();
+      const client = await crucibleClientFor(server, CRUCIBLE_CLIENT_NAME, CRUCIBLE_BATCH_QUEUE);
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          const reply = await client.chat({
+            model,
+            act: ACT,
+            temperature: NUMBER_TEMPERATURE,
+            maxTokens: NUMBER_MAX_TOKENS,
+            thinking: false,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: input },
+            ],
+            signal,
+          });
+          if (reply.content === null) {
+            throw new Error(`${model} on "${server}" answered the number pass with tool calls and no text.`);
+          }
+          return extractAnswer(reply.content, model);
+        } catch (err) {
+          if (signal.aborted || !isWeather(err) || attempt >= WEATHER_TRIES) throw err;
+          await new Promise((resolve) => setTimeout(resolve, WEATHER_BACKOFF_MS[attempt - 1] ?? 8_000));
+        }
+      }
     },
     async release(): Promise<void> {
-      // Best-effort, `releaseCleanupModel`'s rule: a failed unload must never
-      // fail a pass that finished. The VRAM preflight in gpu-arbiter is the
-      // backstop, and e2a's own launch gate is the one after that.
-      try {
-        const { unloadOllamaModel } = await import('./gpu-arbiter.js');
-        await unloadOllamaModel(model);
-        console.log(`[TTS-NUMBERS] Released ${model} from VRAM — e2a takes the GPU next.`);
-      } catch (err) {
-        console.warn(`[TTS-NUMBERS] Could not release ${model} from VRAM: ${(err as Error).message}`);
-      }
+      // `CrucibleLease.release` is idempotent and never throws: the machine is
+      // handed back whether or not a request failed.
+      if (opening !== null) await opening.catch(() => undefined);
+      const held = lease as CrucibleLease | null;
+      if (held !== null) await held.release();
+      lease = null;
     },
   };
 }

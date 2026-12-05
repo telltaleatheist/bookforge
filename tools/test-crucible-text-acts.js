@@ -139,7 +139,7 @@ function scriptedHost(over) {
     ],
     loadModel: async () => { throw new Error('loadModel must not be called unless loadFirst'); },
     // EVERY TEXT ACT IS SIZED BY THIS APP (Owen, 2026-10-25): the biggest chat
-    // model up to 27B, asked of `GET /v1/resolve`. Answered as the PC's card does.
+    // model up to 35B, asked of `GET /v1/resolve`. Answered as the PC's card does.
     // There is no capability read on the host any more.
     resolve: async () => resolvePreview('qwen3.8-27b-4bit'),
   }, over || {});
@@ -271,17 +271,12 @@ async function main() {
   await check('the spawn argv carries --endpoint and --model, and NOT the token', () => {
     const argv = cleanText.cleanTextArgs(
       'C:/books/in.epub', 'C:/books/out.epub',
-      { model: 'qwen3.5:9b-q8_0', endpoint: 'http://localhost:11434', keepWarmMinutes: 0, source: 'x' },
       { endpoint: engine.endpoint, model: engine.model });
     const line = argv.join(' ');
     assert.ok(line.includes('--endpoint http://127.0.0.1:7100/openai'), line);
     assert.ok(line.includes('--model qwen3.8-27b-4bit'), line);
     assert.ok(!line.includes(TOKEN), `the token reached the command line: ${line}`);
     assert.ok(!/FOUNDRY_ENDPOINT_HEADERS/.test(line), line);
-    // The local Ollama tag must not survive onto a Crucible line: a run named
-    // against weights that did not do it is worse than a run that did not start.
-    assert.ok(!line.includes('qwen3.5:9b-q8_0'), line);
-    assert.ok(!line.includes('localhost:11434'), line);
   });
 
   await check('the token is in NOTHING a log can print', () => {
@@ -337,7 +332,7 @@ async function main() {
    * stale `clean` selection on a server must not put a cleanup back on the 9B,
    * and a stale route must not send a translation to an account nobody chose.
    */
-  await check('every act asks for the biggest CHAT model up to 27B, and the host has no row to read', async () => {
+  await check('every act asks for the biggest CHAT model up to 35B, and the host has no row to read', async () => {
     const asked = [];
     const host = scriptedHost({
       resolve: async (server, options) => { asked.push([server, options]); return resolvePreview('qwen3.8-27b-4bit'); },
@@ -346,9 +341,9 @@ async function main() {
     for (const act of acts.CRUCIBLE_TEXT_ACTS) {
       const engine = await venue.resolveCrucibleTextEngine(act, 'local', host, { headerReach: 'spawn' });
       assert.strictEqual(engine.model, 'qwen3.8-27b-4bit', act);
-      assert.strictEqual(venue.TEXT_ACT_CEILING_B[act], 27, act);
+      assert.strictEqual(venue.TEXT_ACT_CEILING_B[act], 35, act);
     }
-    assert.deepStrictEqual(asked, acts.CRUCIBLE_TEXT_ACTS.map(() => ['local', { verb: 'generate', maxParamsB: 27 }]));
+    assert.deepStrictEqual(asked, acts.CRUCIBLE_TEXT_ACTS.map(() => ['local', { verb: 'generate', maxParamsB: 35 }]));
   });
 
   /*
@@ -374,7 +369,7 @@ async function main() {
   await check('a resolve the server REFUSES is refused by name, in the server\'s words', async () => {
     const host = scriptedHost({
       resolve: async () => resolvePreview(null, {
-        refused: { status: 409, code: 'no_model_fits', message: 'no generate model up to 27B fits this card', details: null },
+        refused: { status: 409, code: 'no_model_fits', message: 'no generate model up to 35B fits this card', details: null },
         fit: null,
       }),
     });
@@ -382,9 +377,9 @@ async function main() {
       () => venue.resolveCrucibleTextEngine('clean', 'local', host, { headerReach: 'spawn' }),
       (err) => {
         assert.strictEqual(err.code, 'crucible_resolve_refused');
-        assert.ok(err.message.includes('no generate model up to 27B fits this card'), err.message);
+        assert.ok(err.message.includes('no generate model up to 35B fits this card'), err.message);
         assert.ok(err.message.includes('no_model_fits'), err.message);
-        assert.ok(err.message.includes('27B'), err.message);
+        assert.ok(err.message.includes('35B'), err.message);
         return true;
       });
   });
@@ -680,24 +675,6 @@ async function main() {
         assert.strictEqual(err.code, 'crucible_server_not_named');
         return true;
       });
-  });
-
-  // ── 9. The LOCAL argv, which belongs to Foundry's own engine door ──────────
-  //
-  // Not the legacy text-act arm — that is gone. `runFoundry` still spawns an
-  // engine for the acts Foundry itself drives, and this is that argv.
-  await check('the LOCAL argv is exactly what it was — settings endpoint, tag, no --model on empty', () => {
-    const settings = {
-      model: 'qwen3.5:9b-q8_0', endpoint: 'http://localhost:11434', keepWarmMinutes: 0, source: 'x',
-    };
-    assert.deepStrictEqual(
-      cleanText.cleanTextArgs('in.epub', 'out.epub', settings),
-      ['clean-text', '--epub', 'in.epub', '--out', 'out.epub',
-        '--endpoint', 'http://localhost:11434', '--model', 'qwen3.5:9b-q8_0', '--remove-references', 'on']);
-    assert.deepStrictEqual(
-      cleanText.cleanTextArgs('in.epub', 'out.epub', { ...settings, model: '' }),
-      ['clean-text', '--epub', 'in.epub', '--out', 'out.epub',
-        '--endpoint', 'http://localhost:11434', '--remove-references', 'on']);
   });
 
   // ── 10. The hosted credential window, and the one thing it must not do ─────
