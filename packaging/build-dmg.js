@@ -107,15 +107,16 @@ const KEYCHAIN_SERVICE = 'BOOKFORGE_NOTARIZE_ASP';
 // Pull the app-specific password (+ its Apple ID) from the macOS login keychain
 // so notarization needs no env vars — stored once via:
 //   security add-generic-password -a <apple-id> -s BOOKFORGE_NOTARIZE_ASP -U -w <pw>
-function keychainNotarizeCreds() {
+function keychainNotarizeCreds(keychain) {
+  const where = keychain ? [keychain] : [];
   try {
-    const pw = execFileSync('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w'],
-      { encoding: 'utf8' }).trim();
+    const pw = execFileSync('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w', ...where],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     if (!pw) return null;
     let acct = '';
     try {
-      const meta = execFileSync('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE],
-        { encoding: 'utf8' });
+      const meta = execFileSync('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, ...where],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       const m = meta.match(/"acct"<blob>="([^"]*)"/);
       if (m) acct = m[1];
     } catch { /* account is optional — env/default can supply it */ }
@@ -136,14 +137,40 @@ if (isMac && !RELEASE) {
   console.log('[build-dmg] FAST unsigned build (run `npm run package:mac:signed` to sign + notarize).');
 }
 
+/*
+ * THE BUILD KEYCHAIN: what lets a release build run over SSH (docs/RELEASING.md).
+ * Over SSH the login keychain is locked, so codesign fails (errSecInternalComponent)
+ * and the notarization password cannot be read. packaging/setup-build-keychain.sh,
+ * run once at the Mac, makes a keychain holding copies of the Developer ID identity
+ * and the notarization password, with its own password in a file only this
+ * account reads. When it exists the release build unlocks it and signs from it;
+ * when it does not, the login keychain is used as before (a build at the Mac).
+ */
+const BUILD_KEYCHAIN = path.join(require('node:os').homedir(), 'Library', 'Keychains', 'bookforge-build.keychain-db');
+const BUILD_KEYCHAIN_PASS = path.join(require('node:os').homedir(), '.config', 'bookforge', 'build-keychain.pass');
+function openBuildKeychain() {
+  if (!fs.existsSync(BUILD_KEYCHAIN) || !fs.existsSync(BUILD_KEYCHAIN_PASS)) return null;
+  const pw = fs.readFileSync(BUILD_KEYCHAIN_PASS, 'utf8').trim();
+  try {
+    execFileSync('security', ['unlock-keychain', '-p', pw, BUILD_KEYCHAIN], { stdio: 'ignore' });
+  } catch {
+    console.error(`[build-dmg] ${BUILD_KEYCHAIN} would not unlock with ${BUILD_KEYCHAIN_PASS}. Run packaging/setup-build-keychain.sh at the Mac again.`);
+    process.exit(1);
+  }
+  process.env.CSC_KEYCHAIN = BUILD_KEYCHAIN; // electron-builder signs from this keychain
+  console.log(`[build-dmg] signing from the build keychain (${BUILD_KEYCHAIN})`);
+  return BUILD_KEYCHAIN;
+}
+
 let notarizeArg = '';
 if (RELEASE) {
+  const buildKeychain = openBuildKeychain();
   let appleId = process.env.APPLE_ID || '';
   let asp = process.env.APPLE_APP_SPECIFIC_PASSWORD || process.env.APPLE_ID_PASSWORD || '';
   let credSource = 'env';
   if (!asp) {
-    const kc = keychainNotarizeCreds();
-    if (kc) { asp = kc.pw; appleId = appleId || kc.acct; credSource = 'keychain'; }
+    const kc = (buildKeychain && keychainNotarizeCreds(buildKeychain)) || keychainNotarizeCreds();
+    if (kc) { asp = kc.pw; appleId = appleId || kc.acct; credSource = buildKeychain ? 'build keychain' : 'keychain'; }
   }
   if (asp && appleId) {
     // electron-builder's notarize reads these from the child env.
@@ -154,7 +181,7 @@ if (RELEASE) {
     console.log(`[build-dmg] RELEASE: signing AND notarizing (${credSource} creds, notarytool --wait ~10-15 min).`);
   } else {
     console.error('[build-dmg] RELEASE requires notarization, but its credentials are unavailable.');
-    console.error(`[build-dmg] Unlock the build account keychain for ${KEYCHAIN_SERVICE}, or provide APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD in the build environment.`);
+    console.error(`[build-dmg] Over SSH: run packaging/setup-build-keychain.sh once at the Mac. At the Mac: store ${KEYCHAIN_SERVICE} in the login keychain. Or set APPLE_ID and APPLE_APP_SPECIFIC_PASSWORD. (docs/RELEASING.md)`);
     process.exit(1);
   }
 }

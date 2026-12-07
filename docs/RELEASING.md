@@ -1,0 +1,198 @@
+# Releasing BookForge
+
+How a build of BookForge gets to the **Update** button in an installed copy, for Mac and Windows. This was first done
+for 0.1.3597 on 2026-12-07.
+
+## How an update reaches an installed BookForge
+
+```
+app-updater.json (shipped in the app)
+  -> catalog: https://owenmorgan.com/apps/catalog.json   (fallback: crucible repo, catalog/apps.json)
+     -> "bookforge": repo bookforge-releases, tag prefix v, file names per OS
+        -> github.com/telltaleatheist/bookforge-releases: the newest PROMOTED release
+           -> this machine's file + SHA256SUMS
+```
+
+- **The updater** is `@owen/app-updater`, the library every Electron app of Owen's shares (github.com/telltaleatheist/app-updater, vendored as
+  `vendor/owen-app-updater-<v>.tgz`). BookForge wires it in `electron/update/app-self-update.ts`. The title-bar
+  button is `src/app/components/app-update-chip`.
+- **The catalog** is owned by crucible pc 1 (source: `catalog/apps.json` in the crucible repo). It only changes when
+  BookForge's release repo or file names change; a release does not touch it.
+- **The release repo** is public (`bookforge-releases`) because the source repo is private. It holds installers only.
+- **A release is offered only once it is promoted.** Each release is first published as a *candidate*, which is a
+  GitHub prerelease and invisible to the updater. Promoting clears the prerelease flag. Every installed BookForge
+  older than it then shows the pulsing **Update** button, within a day (the start-up check runs once a day) or
+  immediately from **Settings > Check for updates…**.
+- **Every file is checked.** The release's `SHA256SUMS` lists each installer. The app refuses a download that does not
+  match it.
+- **Pressing Update** shows the notes, downloads, closes BookForge, installs, and reopens it. On Windows the new
+  Setup runs silently; on the Mac the new `.app` replaces the old one, and the old one is put back if that fails.
+  The next start says how it went.
+
+## The version
+
+`version = <major>.<minor>.<git commit count>` (`packaging/app-version.js`), stamped into the build. So:
+
+- **Build every platform of one release from the same pushed commit.** A different commit is a different version.
+- **Push before building.** `release-all.js` refuses a checkout that is not at `origin/main`.
+- To check the version a checkout will build: `node packaging/app-version.js`.
+
+## The normal release: one command on the Mac
+
+The Mac builds **both** installers: the signed, notarized DMG and the Windows Setup.
+
+1. **On the PC:** commit and `git push`.
+2. **Write release notes** (optional, Markdown). They are shown in the app's Update dialog.
+3. **On the Mac,** in the release checkout:
+
+   ```
+   cd /Volumes/Callisto/Projects/BookForgeRelease
+   node packaging/release-all.js --notes ~/notes.md           # publishes a candidate
+   ```
+
+   To run it from the PC instead (after the one-time build keychain setup below):
+
+   ```
+   ssh mac 'cd /Volumes/Callisto/Projects/BookForgeRelease && bash -lc "node packaging/release-all.js --notes ~/notes.md"'
+   ```
+
+   It fast-forwards to `origin/main` and runs `npm ci`. Then it builds the Mac DMG (signing and notarization take about
+   10-15 minutes) and the Windows Setup (about 2 minutes), and uploads both to `v<version>` as a candidate.
+4. **Try the candidate.** Install it from the release page, or keep it for the update test below.
+5. **Promote it:**
+
+   ```
+   node packaging/publish-update.js --promote-only
+   node packaging/check-update.js           # what an installed BookForge will see
+   ```
+
+   `check-update.js` reads the live catalog the way the app does and reports, for Windows and for the Mac, whether
+   the release is offered and with which file. Add `--download` to also download both installers and check them
+   against `SHA256SUMS`.
+
+`release-all.js --promote` does steps 3 and 5 in one go. `--mac-only` and `--win-only` build only one platform.
+
+### Why a separate release checkout
+
+Building for Windows replaces better-sqlite3's binary in that checkout's `node_modules` with the Windows build. In
+`/Volumes/Callisto/Projects/BookForgeApp`, the checkout `electron:dev` runs from, that would break the next dev
+launch. So releases are built in `/Volumes/Callisto/Projects/BookForgeRelease`, which is used for nothing else. Each
+electron-builder run rebuilds the native modules for its own target, so Mac and Windows builds can follow each other
+in any order there.
+
+Making it, once:
+
+```
+git clone git@github-bookforge:telltaleatheist/bookforge.git /Volumes/Callisto/Projects/BookForgeRelease
+cd /Volumes/Callisto/Projects/BookForgeRelease && npm ci
+```
+
+## Building on the PC instead
+
+The PC can still build the Windows installer itself:
+
+```
+npm run package:win-x64                       # release/BookForge-Setup-v<version>.exe
+node packaging/publish-update.js --win [--notes notes.md]
+```
+
+The Mac DMG must come from the Mac, because only a Mac can sign and notarize it: `npm run package:mac:signed`, then
+`node packaging/publish-update.js --mac`. Both add to the same `v<version>` release, as long as both machines built the
+same commit. Then promote as above.
+
+## Signing the Mac app
+
+A DMG for download must be **signed** with the Developer ID Application certificate (team N7V7AT6CZ9) and
+**notarized** by Apple. Without that, macOS blocks it when opened from a browser download. `npm run package:mac:signed`
+(`BOOKFORGE_RELEASE=1`, `packaging/build-dmg.js`) does both, and refuses to build when it cannot notarize.
+
+What it needs:
+
+| what | where it lives |
+|---|---|
+| Developer ID Application identity (certificate + private key) | the Mac's login keychain, and a copy in the build keychain |
+| `BOOKFORGE_NOTARIZE_ASP`: an app-specific password for the Apple ID | the same two keychains |
+
+### At the Mac vs. over SSH
+
+- **At the Mac** (Terminal, or a Claude session running in Owen's login session such as bookforge mac 1), the login
+  keychain is unlocked. Signing and notarization read it directly.
+- **Over SSH** (from the PC), the login keychain is **locked**. codesign fails with `errSecInternalComponent`, and the
+  notarization password cannot be read (`RELEASE requires notarization, but its credentials are unavailable`).
+  macOS does this on purpose for SSH sessions.
+
+**The build keychain** makes SSH work: a separate keychain holding copies of the identity and the password, whose own
+password is a file only Owen's account can read (`~/.config/bookforge/build-keychain.pass`). `build-dmg.js` unlocks it
+and signs from it whenever it exists. Set it up **once, at the Mac, in Terminal** (macOS asks you to allow the
+export of each private key):
+
+```
+cd /Volumes/Callisto/Projects/BookForgeRelease
+bash packaging/setup-build-keychain.sh
+```
+
+Then any release build, over SSH or not, signs from `~/Library/Keychains/bookforge-build.keychain-db`. That
+keychain locks itself again after two idle hours and on sleep, and the build unlocks it each time.
+
+### When notarization fails with 401
+
+`HTTP status code: 401. Invalid credentials` means Apple no longer accepts the app-specific password. It is revoked
+whenever the Apple ID password changes, which is what happened on 2026-12-07.
+
+1. Make a new one at appleid.apple.com > Sign-In and Security > App-Specific Passwords.
+2. At the Mac, store it in the login keychain:
+   `security add-generic-password -a <apple-id> -s BOOKFORGE_NOTARIZE_ASP -U -w <new password>`
+3. If the build keychain exists, run `bash packaging/setup-build-keychain.sh` again to copy it there too.
+
+The same re-run is needed when the Developer ID certificate is renewed.
+
+## The Windows installer
+
+- **It is not code-signed,** so Windows SmartScreen may warn on the first run of a downloaded Setup. An update
+  installed by the app is not affected: the helper runs the Setup itself.
+- **Built on either machine.** `packaging/package-win.js` fetches the Windows `mutool.exe` by name
+  (`download-mupdf.js --platform win32`) and places the Visual C++ runtime beside it (`vendor/vc-runtime-x64`,
+  README there). Off Windows, it also adds sharp's Windows binary. electron-builder fetches better-sqlite3's prebuilt
+  Windows binary itself.
+- The installer ships `bin/mutool.exe` and exactly the three runtime DLLs. Before 2026-12-07 it shipped every DLL
+  lying in the PC's untracked `resources/bin`, including December 2025's llama and ggml files.
+
+## Testing an update
+
+The Update button can only be tested from a version that has it (0.1.3597 or later):
+
+1. Install release N (the current one) and run it.
+2. Commit anything, push, and release N+1 as a candidate.
+3. Promote N+1.
+4. In the running N: **Settings > Check for updates…**, then the pulsing **Update** button in the title bar. BookForge
+   should close and reopen on N+1, with a notice saying it was updated.
+
+Where to look when it does not:
+
+| what | where |
+|---|---|
+| the updater's log, the helper's lines included | `<userData>/updates/update.log` (Windows `%APPDATA%\BookForge\updates`, Mac `~/Library/Application Support/BookForge/updates`) |
+| what the helper reported | `<userData>/updates/result.json` (removed once the next start has read it) |
+| the app's own log | lines starting `[app-update]` |
+
+Copies that cannot update themselves say why instead of installing. A development run is one. So is a Mac copy
+opened from its disk image or from a translocated path: move it to Applications and open it from there.
+
+## Taking a release back
+
+Mark it a prerelease again (`gh release edit v<version> --repo telltaleatheist/bookforge-releases --prerelease`).
+The updater then stops offering it. The previous promoted release becomes the newest again, but copies that already
+updated stay where they are: the updater only ever moves forward. To fix a bad release, release a newer one.
+
+## Files
+
+| file | does |
+|---|---|
+| `app-updater.json` | the catalog addresses and the check interval, shipped in resources |
+| `packaging/release-all.js` | both platforms from the Mac's release checkout |
+| `packaging/publish-update.js` | upload one platform's installer to `v<version>`; `--promote-only` |
+| `packaging/check-update.js` | the live release as an installed BookForge sees it |
+| `packaging/setup-build-keychain.sh` | the one-time keychain that lets SSH builds sign |
+| `packaging/build-dmg.js` | the Mac build: signing, notarization, the build keychain |
+| `packaging/package-win.js` | the Windows build, on either machine |
+| `packaging/publish-app.js` | a different thing: stable-named copies in the private repo for a download page |
