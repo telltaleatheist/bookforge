@@ -92,6 +92,9 @@ function toolPathText(raw: string | boolean | undefined): string {
             <span class="section-icon">⬆️</span>
             <span class="section-name">{{ appUpdates.phase() === 'checking' ? 'Checking…' : 'Check for updates…' }}</span>
           </button>
+          @if (appUpdates.version(); as v) {
+            <div class="app-version">BookForge {{ v }}</div>
+          }
         </div>
 
         <!-- Content -->
@@ -764,6 +767,14 @@ function toolPathText(raw: string | boolean | undefined): string {
 
     .section-list {
       padding: var(--ui-spacing-sm);
+    }
+
+    /* The running version, under Check for updates: how an update is seen to have taken. */
+    .app-version {
+      padding: 4px var(--ui-spacing-md);
+      color: var(--text-tertiary);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
     }
 
     .section-item {

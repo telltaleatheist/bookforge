@@ -47,6 +47,13 @@ export class AppUpdateService {
   readonly phase = signal<AppUpdatePhase>('idle');
   /** Download progress, 0-100, or null when the size is unknown. */
   readonly percent = signal<number | null>(null);
+  /** The running version, once main has said it. */
+  readonly version = signal<string | null>(null);
+
+  constructor() {
+    const ask = (window as any).electron?.appVersion as (() => Promise<string>) | undefined;
+    void ask?.().then((v) => this.version.set(v));
+  }
 
   private started = false;
 

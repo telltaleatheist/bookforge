@@ -2019,6 +2019,8 @@ export interface ElectronAPI {
    * library's CheckResult and UpdateOutcome. download and install act on the
    * release the last check found.
    */
+  /** The running version (app.getVersion()). */
+  appVersion: () => Promise<string>;
   appUpdater: {
     check: () => Promise<AppUpdaterAnswer>;
     checkIfDue: () => Promise<AppUpdaterAnswer>;
@@ -3462,6 +3464,7 @@ const electronAPI: ElectronAPI = {
   },
   // The channel names are @owen/app-updater's CHANNELS (electron.ts). A sandboxed
   // preload can require nothing but electron, so they are written out here.
+  appVersion: () => ipcRenderer.invoke('app:get-version'),
   appUpdater: {
     check: () => ipcRenderer.invoke('app-updater:check'),
     checkIfDue: () => ipcRenderer.invoke('app-updater:check-if-due'),

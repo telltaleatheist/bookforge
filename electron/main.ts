@@ -3947,6 +3947,8 @@ function setupIpcHandlers(): void {
   // BookForge itself: check, download and install from its promoted release
   // (@owen/app-updater; the Update button beside the queue chip drives it).
   registerAppSelfUpdate();
+  // The running version, for Settings (and for checking an update took).
+  ipcMain.handle('app:get-version', () => app.getVersion());
 
   // Managed binaries (ffmpeg, yt-dlp, …) — OUR server-hosted, watched components.
   ipcMain.handle('update:list-components', (_e, force?: boolean) => listManagedComponents(force));
