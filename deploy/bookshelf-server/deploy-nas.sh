@@ -20,7 +20,7 @@
 #     BOOKFORGE_BUILD_* overrides can tell a build what it is.
 #   · Everything but node_modules is wiped before the extract, so a file a later
 #     commit deleted cannot linger in the stage as a ghost.
-#   · BOOKFORGE_BUILD_SHA / _COUNT are set here — stamp-build refuses to stamp a
+#   · BOOKFORGE_BUILD_SHA / BOOKFORGE_VERSION are set here — stamp-build refuses to stamp a
 #     tree with no .git and no override, and forgetting them was the first thing
 #     that went wrong with the staged flow.
 #   · NAS's compose.yml is never touched. Only the context tarball moves.
@@ -84,14 +84,14 @@ say "fetching origin"
 git -C "$REPO" fetch --quiet origin
 SHA=$(git -C "$REPO" rev-parse --verify "$REF^{commit}")
 SHORT=$(git -C "$REPO" rev-parse --short "$SHA")
-COUNT=$(git -C "$REPO" rev-list --count "$SHA")
+VERSION=$(node "$REPO/node_modules/@owen/app-updater/bin/app-version.mjs" "$REPO" "$SHA") || { echo "could not count the version of $SHA" >&2; exit 1; }
 if ! git -C "$REPO" merge-base --is-ancestor "$SHA" origin/main; then
   echo "refusing: $SHORT is not on origin/main — push it first, then deploy." >&2
   echo "          (nas serves only code that exists on origin)" >&2
   exit 1
 fi
 SUBJECT=$(git -C "$REPO" log -1 --format=%s "$SHA")
-say "deploying $SHORT (#$COUNT): $SUBJECT"
+say "deploying $SHORT ($VERSION): $SUBJECT"
 
 # ── 2. Stage exactly that commit ─────────────────────────────────────────────
 mkdir -p "$STAGE"
@@ -113,7 +113,7 @@ fi
 
 # ── 3. Build, stamped with the sha the stage was cut from ────────────────────
 say "build:electron"
-(cd "$STAGE" && BOOKFORGE_BUILD_SHA="$SHORT" BOOKFORGE_BUILD_COUNT="$COUNT" npm run build:electron)
+(cd "$STAGE" && BOOKFORGE_BUILD_SHA="$SHORT" BOOKFORGE_VERSION="$VERSION" npm run build:electron)
 for must in dist/electron/bookshelf-server.js dist/electron/bookshelf-ui/index.html dist/shared cli/serve-bookshelf.js; do
   [ -e "$STAGE/$must" ] || { echo "build did not produce $must" >&2; exit 1; }
 done

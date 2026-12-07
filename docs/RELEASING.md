@@ -38,7 +38,17 @@ app-updater.json (shipped in the app)
 
 ## The version
 
-`version = <major>.<minor>.<git commit count>` (`packaging/app-version.js`), stamped into the build. So:
+`version = <major>.<features>.<fixes>`, counted from the commits by `packaging/app-version.js` (@owen/app-updater's
+`app-version`) and stamped into the build. Nobody edits it by hand (Owen, 2026-12-07: "they should be updated
+automatically based on whether its a feature or a bug fix. the first number, the app version, can be changed when i
+tell you we should iterate"):
+
+- package.json's `"version"` is `"<major>.0.0"`; it changes only when Owen says to iterate, and that commit is N.0.0.
+  BookForge became 2.0.0 on 2026-12-07, with Content Studio and Briefcase.
+- After it, a commit whose subject starts `feat:` or `feat(<area>):` raises the middle number and zeroes the last;
+  any other commit raises the last.
+
+So:
 
 - **Build every platform of one release from the same pushed commit.** A different commit is a different version.
 - **Push before building.** `release-all.js` refuses a checkout that is not at `origin/main`.

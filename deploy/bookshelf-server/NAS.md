@@ -84,7 +84,7 @@ git archive origin/main | tar -x -C "$STAGE" && (cd "$STAGE" && npm ci)
 #    the first staged deploy silently destroyed the exact provenance this
 #    recipe exists to protect, and was held rather than shipped (2026-08-26).
 git archive <sha> | tar -x -C "$STAGE"
-cd "$STAGE" && BOOKFORGE_BUILD_SHA=$(git -C <repo> rev-parse --short <sha>)   BOOKFORGE_BUILD_COUNT=$(git -C <repo> rev-list --count <sha>)   npm run build:electron
+cd "$STAGE" && BOOKFORGE_BUILD_SHA=$(git -C <repo> rev-parse --short <sha>)   BOOKFORGE_VERSION=$(node <repo>/node_modules/@owen/app-updater/bin/app-version.mjs <repo> <sha>)   npm run build:electron
 
 # 2. Stage the context tarball (~4 MB) and ship it
 S=$TMP  # any scratch dir
