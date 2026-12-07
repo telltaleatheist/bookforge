@@ -10,7 +10,7 @@
  * Works over SSH from the PC once packaging/setup-build-keychain.sh has been run at
  * the Mac. docs/RELEASING.md has the whole procedure.
  *
- * 1. The checkout must be clean and at origin/main: the version is the commit count,
+ * 1. The checkout must be clean and at origin/main: the version is counted from the commits,
  *    and both installers must be built from the same, pushed commit.
  * 2. npm ci.
  * 3. The signed, notarized Mac DMG (package:mac:signed).
@@ -58,10 +58,12 @@ if (head !== remote) {
   run('git merge --ff-only origin/main');
   if (out('git rev-parse HEAD') !== remote) fail('could not fast-forward to origin/main');
 }
+// npm ci first: the version is counted by the vendored @owen/app-updater, and the
+// one installed may be older than the commit being released.
+run('npm ci --no-audit --no-fund');
 const version = out('node packaging/app-version.js');
 console.log(`\n[release-all] BookForge ${version} from ${out('git rev-parse --short HEAD')}`);
 
-run('npm ci --no-audit --no-fund');
 if (doMac) run('npm run package:mac:signed');
 if (doWin) run('node packaging/package-win.js');
 
