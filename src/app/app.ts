@@ -11,6 +11,8 @@ import { SetupDownloadDockComponent } from './components/setup-download-dock/set
 import { UpdateBannerComponent } from './components/update-banner/update-banner.component';
 import { ToastHostComponent } from './components/toast-host/toast-host.component';
 import { QueueChipComponent } from './features/queue/components/queue-chip/queue-chip.component';
+import { AppUpdateChipComponent } from './components/app-update-chip/app-update-chip.component';
+import { AppUpdateService } from './core/services/app-update.service';
 import { QueueToastsService } from './features/queue/services/queue-toasts.service';
 import { isNarrateOverlay, isStandaloneWindow } from './core/window-role';
 import { ElectronService } from './core/services/electron.service';
@@ -40,6 +42,7 @@ import { NoticeService } from './core/services/notice.service';
     UpdateBannerComponent,
     ToastHostComponent,
     QueueChipComponent,
+    AppUpdateChipComponent,
     NarrationModalComponent
   ],
   template: `
@@ -102,6 +105,8 @@ import { NoticeService } from './core/services/notice.service';
              this are things such a window has no use for. -->
         @if (!isStandaloneWindow()) {
           <ng-container titlebar-right>
+            <!-- BookForge's own update, when one is released: pulses until pressed. -->
+            <app-update-chip />
             <app-queue-chip />
           </ng-container>
         }
@@ -381,6 +386,7 @@ export class App implements OnInit {
   // Started in ngOnInit, in EVERY window: which one actually speaks is decided
   // per event by the focus rule, not by the window's kind.
   private readonly queueToasts = inject(QueueToastsService);
+  private readonly appUpdates = inject(AppUpdateService);
 
   // Lets the user dismiss the setup overlay (only reachable in the error state).
   private readonly setupDismissed = signal(false);
@@ -544,6 +550,9 @@ export class App implements OnInit {
     // same shell but must not start a second copy of the same downloads.
     if (!this.isStandaloneWindow()) {
       this.destroyRef.onDestroy(this.setupDownloads.watchForUpgrades());
+      // BookForge's own update: how the last one went, then the daily check.
+      // Main window only, for the same reason: one check, one download.
+      void this.appUpdates.start();
     }
   }
 

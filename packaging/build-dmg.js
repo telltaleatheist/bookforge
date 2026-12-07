@@ -49,8 +49,8 @@ function cleanStaleReleases() {
   try { entries = fs.readdirSync(RELEASE_DIR); } catch { return; } // no release/ yet — nothing to clean
   const removed = [];
   for (const name of entries) {
-    // Match BookForge-<x.y.z>-... and the macOS ._ AppleDouble sidecar of the same.
-    const m = name.match(/^\._?BookForge-(\d+\.\d+\.\d+)-/) || name.match(/^BookForge-(\d+\.\d+\.\d+)-/);
+    // Match BookForge-[v]<x.y.z>-..., BookForge-Setup-v<x.y.z>.exe and the macOS ._ AppleDouble sidecars.
+    const m = name.match(/^(?:\._)?BookForge-(?:Setup-)?v?(\d+\.\d+\.\d+)[-.]/);
     if (!m || m[1] === CURRENT_VERSION) continue;
     try {
       fs.rmSync(path.join(RELEASE_DIR, name), { recursive: true, force: true });

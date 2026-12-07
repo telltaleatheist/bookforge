@@ -12,6 +12,8 @@ import { AiPanelComponent } from './components/ai-panel.component';
 import { ComponentService } from '../../core/services/component.service';
 import { CrucibleServersPanelComponent } from './components/crucible-servers-panel.component';
 import { RemoveAllDataComponent } from '../../shared/remove-all-data.component';
+import { AppUpdateService } from '../../core/services/app-update.service';
+import { NoticeService } from '../../core/services/notice.service';
 
 /**
  * One tool-path value as TEXT, whichever shape it arrived in.
@@ -83,6 +85,12 @@ function toolPathText(raw: string | boolean | undefined): string {
           <button class="section-item guided-setup" (click)="openGuidedSetup()">
             <span class="section-icon">🧭</span>
             <span class="section-name">Run guided setup…</span>
+          </button>
+          <!-- An action too: BookForge's own update (the title bar's Update button
+               shows a release the daily check found; this asks now). -->
+          <button class="section-item guided-setup" [disabled]="appUpdates.phase() !== 'idle'" (click)="checkForUpdates()">
+            <span class="section-icon">⬆️</span>
+            <span class="section-name">{{ appUpdates.phase() === 'checking' ? 'Checking…' : 'Check for updates…' }}</span>
           </button>
         </div>
 
@@ -1635,6 +1643,8 @@ function toolPathText(raw: string | boolean | undefined): string {
   `]
 })
 export class SettingsComponent implements OnInit {
+  readonly appUpdates = inject(AppUpdateService);
+  private readonly notices = inject(NoticeService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly settingsService = inject(SettingsService);
@@ -1825,6 +1835,11 @@ export class SettingsComponent implements OnInit {
   }
 
   /** Reopen the guided first-run walkthrough (Settings → General). */
+  /** Asks for BookForge's newest release now; the answer is a notice line. */
+  async checkForUpdates(): Promise<void> {
+    this.notices.notify(await this.appUpdates.checkNow());
+  }
+
   openGuidedSetup(): void {
     this.router.navigate(['/setup']);
   }

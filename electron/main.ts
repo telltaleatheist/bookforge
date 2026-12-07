@@ -182,6 +182,7 @@ import { removeEpubContainer, writeEpubFromArchiveBytes } from './epub-container
 import { componentManager, runInstaller as runExternalInstaller, listInstallableIds, installerNote } from './components/component-manager';
 import { systemProbe } from './components/system-probe';
 import { listManagedComponents, checkComponentUpdates, installComponent } from './update/component-updater';
+import { registerAppSelfUpdate } from './update/app-self-update';
 import { getStarterStatus, installStarterLibrary } from './update/starter-library';
 import { renameWithRetry } from './fs-retry.js';
 
@@ -3942,6 +3943,10 @@ function setupIpcHandlers(): void {
     mainWindow.webContents.send('app:show-book-conversion', projectDir);
     return { success: true };
   });
+
+  // BookForge itself: check, download and install from its promoted release
+  // (@owen/app-updater; the Update button beside the queue chip drives it).
+  registerAppSelfUpdate();
 
   // Managed binaries (ffmpeg, yt-dlp, …) — OUR server-hosted, watched components.
   ipcMain.handle('update:list-components', (_e, force?: boolean) => listManagedComponents(force));

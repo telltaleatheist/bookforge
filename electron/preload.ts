@@ -780,6 +780,9 @@ export interface HiggsModelDto {
   note?: string;
 }
 
+/** What every @owen/app-updater call answers. */
+export type AppUpdaterAnswer = { ok: true; value: any } | { ok: false; error: string };
+
 export interface ElectronAPI {
   pdf: {
     analyze: (pdfPath: string, maxPages?: number) => Promise<PdfAnalyzeResult>;
@@ -2009,6 +2012,20 @@ export interface ElectronAPI {
     /** The startup upgrade sweep: null until it has finished. */
     upgrades: () => Promise<StartupUpgradeReport | null>;
     onUpgradesAvailable: (callback: (report: StartupUpgradeReport) => void) => () => void;
+  };
+  /**
+   * BookForge itself (@owen/app-updater). Each call answers {ok, value} or
+   * {ok: false, error} with the error in words. The value shapes are the
+   * library's CheckResult and UpdateOutcome. download and install act on the
+   * release the last check found.
+   */
+  appUpdater: {
+    check: () => Promise<AppUpdaterAnswer>;
+    checkIfDue: () => Promise<AppUpdaterAnswer>;
+    download: () => Promise<AppUpdaterAnswer>;
+    install: () => Promise<AppUpdaterAnswer>;
+    outcome: () => Promise<AppUpdaterAnswer>;
+    onProgress: (callback: (p: { got: number; total: number }) => void) => () => void;
   };
   update: {
     // Managed binaries (ffmpeg, yt-dlp, …) — our server-hosted, watched components.
@@ -3440,6 +3457,22 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.on('components:upgrades-available', listener);
       return () => {
         ipcRenderer.removeListener('components:upgrades-available', listener);
+      };
+    },
+  },
+  // The channel names are @owen/app-updater's CHANNELS (electron.ts). A sandboxed
+  // preload can require nothing but electron, so they are written out here.
+  appUpdater: {
+    check: () => ipcRenderer.invoke('app-updater:check'),
+    checkIfDue: () => ipcRenderer.invoke('app-updater:check-if-due'),
+    download: () => ipcRenderer.invoke('app-updater:download'),
+    install: () => ipcRenderer.invoke('app-updater:install'),
+    outcome: () => ipcRenderer.invoke('app-updater:outcome'),
+    onProgress: (callback: (p: { got: number; total: number }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, p: { got: number; total: number }) => callback(p);
+      ipcRenderer.on('app-updater:progress', listener);
+      return () => {
+        ipcRenderer.removeListener('app-updater:progress', listener);
       };
     },
   },
