@@ -205,6 +205,7 @@
     ],
     "icon": "bookforge-icon.png",
     "compression": "store",
+    "afterPack": "packaging/after-pack.js",
     "nsis": {
       "include": "packaging/installer.nsh",
       "artifactName": "BookForge-Setup-v${version}.${ext}"
@@ -246,10 +247,6 @@
     },
     "win": {
       "target": "nsis",
-      "files": [
-        "!node_modules/@img/sharp-darwin-*/**",
-        "!node_modules/@img/sharp-libvips-darwin-*/**"
-      ],
       "icon": "bookforge-icon.png",
       "extraResources": [
         {
