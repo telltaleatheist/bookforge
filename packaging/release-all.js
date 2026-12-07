@@ -72,7 +72,7 @@ if (doWin) run(`node packaging/publish-update.js --win${notes}`);
 if (has('--promote')) {
   run('node packaging/publish-update.js --promote-only');
   run('node packaging/check-update.js');
-  console.log(`\n[release-all] ${version} is released. Installed copies show Update within a day, or at once from Settings > Check for updates.`);
+  console.log(`\n[release-all] ${version} is released. Installed copies show Update on their next start, or at once from the title bar's Check for updates.`);
 } else {
   console.log(`\n[release-all] ${version} is a candidate: nobody is offered it yet. Try it, then: node packaging/publish-update.js --promote-only`);
 }
