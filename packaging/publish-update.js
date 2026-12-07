@@ -3,8 +3,9 @@
  * publish-update.js — put a built BookForge where its updater finds it.
  *
  * The updater (@owen/app-updater, electron/update/app-self-update.ts) reads the
- * catalog at https://owenmorgan.com/apps/catalog.json, whose BookForge entry
- * names the public release repo and these file names:
+ * catalog app-updater.json names (https://owenmorgan.com/apps/catalog.json),
+ * whose BookForge entry names where releases live (its homes and repo; GitHub's
+ * bookforge-releases today) and these file names:
  *
  *   windows    BookForge-Setup-v<version>.exe       (package.json build.nsis.artifactName)
  *   mac-arm64  BookForge-v<version>-mac-arm64.dmg   (build.dmg.artifactName)
@@ -20,8 +21,13 @@
  *   node packaging/publish-update.js --mac [--notes notes.md] [--promote]
  *   node packaging/publish-update.js --promote-only            # promote v<version>
  *
+ * Where the files go is the catalog's to say, not this script's: release-app
+ * (the library's tool) publishes to every home the catalog gives BookForge, so
+ * moving releases is a catalog edit (Owen, 2026-12-07: "i want this to be a
+ * configuration, not hardcoded"). A GitHub home uses the `gh` CLI and its login.
+ *
  * packaging/publish-app.js is a different thing: the stable-named copies a
- * download page links to. Uses the `gh` CLI and its login.
+ * download page links to.
  */
 const fs = require('fs');
 const path = require('path');
@@ -30,7 +36,8 @@ const { execFileSync } = require('child_process');
 const { computeVersion } = require('./app-version');
 
 const ROOT = path.join(__dirname, '..');
-const REPO = process.env.BOOKFORGE_UPDATE_REPO || 'telltaleatheist/bookforge-releases';
+const SETTINGS = JSON.parse(fs.readFileSync(path.join(ROOT, 'app-updater.json'), 'utf8'));
+const CATALOG = SETTINGS.catalogs[0];
 const VERSION = computeVersion();
 const TAG = `v${VERSION}`;
 const RELEASE_DIR = path.join(ROOT, 'release');
@@ -47,7 +54,7 @@ function fail(message) {
 const tool = path.join(path.dirname(require.resolve('@owen/app-updater/package.json')), 'bin', 'release-app.mjs');
 
 if (has('--promote-only')) {
-  execFileSync(process.execPath, [tool, 'promote', '--repo', REPO, '--tag', TAG], { stdio: 'inherit' });
+  execFileSync(process.execPath, [tool, 'promote', '--catalog', CATALOG, '--app', SETTINGS.app, '--tag', TAG], { stdio: 'inherit' });
   process.exit(0);
 }
 
@@ -64,8 +71,8 @@ if (files.length === 0) {
   fail(`no ${wanted.join(' or ')} in ${RELEASE_DIR}. Build ${VERSION} first (the version is the commit count, so build and publish from the same commit).`);
 }
 
-const toolArgs = ['publish', '--repo', REPO, '--tag', TAG];
+const toolArgs = ['publish', '--catalog', CATALOG, '--app', SETTINGS.app, '--tag', TAG];
 if (valueOf('--notes')) toolArgs.push('--notes', valueOf('--notes'));
 if (has('--promote')) toolArgs.push('--promote');
-console.log(`[publish-update] ${files.map((f) => path.basename(f)).join(', ')} -> ${REPO} ${TAG}`);
+console.log(`[publish-update] ${files.map((f) => path.basename(f)).join(', ')} -> ${SETTINGS.app} ${TAG}, wherever ${CATALOG} says`);
 execFileSync(process.execPath, [tool, ...toolArgs, ...files], { stdio: 'inherit' });

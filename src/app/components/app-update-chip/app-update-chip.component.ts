@@ -153,12 +153,12 @@ export class AppUpdateChipComponent {
       return;
     }
     const busy = this.busy();
-    const notes = a.release.notes.trim();
+    const words = this.updates.confirmText();
+    if (!words) return;
     const go = await this.dialog.confirm({
-      title: `Update BookForge to ${version}?`,
-      message: notes ? (notes.length > 800 ? `${notes.slice(0, 800)}…` : notes) : `You have ${a.current}.`,
-      detail: (busy ? `The queue is running (${busy}); updating closes BookForge and stops it. ` : '')
-        + 'BookForge downloads the update, closes, installs it and opens again.',
+      title: words.title,
+      message: words.message,
+      detail: (busy ? `The queue is running (${busy}); updating closes BookForge and stops it. ` : '') + words.detail,
       confirmLabel: 'Update now',
       cancelLabel: 'Not now',
       type: busy ? 'warning' : 'question',

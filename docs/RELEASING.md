@@ -8,8 +8,8 @@ for 0.1.3597 on 2026-12-07.
 ```
 app-updater.json (shipped in the app)
   -> catalog: https://owenmorgan.com/apps/catalog.json   (fallback: crucible repo, catalog/apps.json)
-     -> "bookforge": repo bookforge-releases, tag prefix v, file names per OS
-        -> github.com/telltaleatheist/bookforge-releases: the newest PROMOTED release
+     -> "bookforge": repo bookforge-releases, tag prefix v, file names per OS, its homes
+        -> a home (today GitHub: github.com/telltaleatheist/bookforge-releases): the newest PROMOTED release
            -> this machine's file + SHA256SUMS
 ```
 
@@ -17,7 +17,12 @@ app-updater.json (shipped in the app)
   `vendor/owen-app-updater-<v>.tgz`). BookForge wires it in `electron/update/app-self-update.ts`. The title-bar
   button is `src/app/components/app-update-chip`.
 - **The catalog** is owned by crucible pc 1 (source: `catalog/apps.json` in the crucible repo). It only changes when
-  BookForge's release repo or file names change; a release does not touch it.
+  BookForge's release repo, file names or homes change; a release does not touch it.
+- **Where releases live is the catalog's, not this repo's** (Owen, 2026-12-07: "i want this to be a configuration,
+  not hardcoded"). `publish-update.js` hands release-app the catalog address and `bookforge`, and it publishes to
+  every home the catalog gives BookForge. Moving off GitHub (Forgejo at git.owenmorgan.com, or a static
+  `releases.json` on owenmorgan.com) is a catalog edit; installed copies follow at their next check. A static home's
+  upload target is local config, never the catalog: see the app-updater README, §Homes.
 - **The release repo** is public (`bookforge-releases`) because the source repo is private. It holds installers only.
 - **A release is offered only once it is promoted.** Each release is first published as a *candidate*, which is a
   GitHub prerelease and invisible to the updater. Promoting clears the prerelease flag. Every installed BookForge
@@ -26,8 +31,10 @@ app-updater.json (shipped in the app)
 - **Every file is checked.** The release's `SHA256SUMS` lists each installer. The app refuses a download that does not
   match it.
 - **Pressing Update** shows the notes, downloads, closes BookForge, installs, and reopens it. On Windows the new
-  Setup runs silently; on the Mac the new `.app` replaces the old one, and the old one is put back if that fails.
-  The next start says how it went.
+  Setup runs silently behind a small "Updating BookForge … it will reopen by itself" window; on the Mac the new
+  `.app` replaces the old one (the old one is put back if that fails) with a notification. A failed install starts
+  the old copy again. The next start says how it went. The helper that runs is the *installed* copy's, so a change
+  to it shows from the release after the one that ships it.
 
 ## The version
 
@@ -188,7 +195,7 @@ updated stay where they are: the updater only ever moves forward. To fix a bad r
 
 | file | does |
 |---|---|
-| `app-updater.json` | the catalog addresses and the check interval, shipped in resources |
+| `app-updater.json` | the app's catalog key and the catalog addresses, shipped in resources |
 | `packaging/release-all.js` | both platforms from the Mac's release checkout |
 | `packaging/publish-update.js` | upload one platform's installer to `v<version>`; `--promote-only` |
 | `packaging/check-update.js` | the live release as an installed BookForge sees it |
