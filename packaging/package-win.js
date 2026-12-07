@@ -3,7 +3,7 @@
  * One-command Windows packaging → NSIS installer.
  *
  * Wraps the whole win build so `npm run package:win-x64` just works. Produces the
- * NSIS installer in release/ ("BookForge Setup <ver>.exe") using the
+ * NSIS installer in release/ (BookForge-Setup-v<ver>.exe) using the
  * `build.win.target: nsis` config in package.json.
  *
  * ── PHASE 6: IT NO LONGER RESOLVES AN ebook2audiobook CHECKOUT ──────────────
@@ -45,8 +45,11 @@ function fail(msg) {
 // ── Pipeline ─────────────────────────────────────────────────────────────────
 // The final step builds the NSIS installer directly (build.win.target = nsis),
 // replacing the former --dir + Inno Setup steps.
+//
+// It runs on the Mac too (docs/RELEASING.md): mutool.exe is asked for by name,
+// and electron-builder fetches the Windows builds of the native modules.
 const steps = [
-  'npm run download:mupdf',
+  'node scripts/download-mupdf.js --platform win32',
   'npm run stage:packaging:seed',
   'npm run build:electron',
   'npm run build:prod',
@@ -80,4 +83,4 @@ for (const { cmd, ms } of took) {
   console.log(`  ${clock(ms).padStart(7)}  ${cmd.split(' ').slice(0, 3).join(' ')}`);
 }
 console.log(`  ${clock(took.reduce((sum, step) => sum + step.ms, 0)).padStart(7)}  total`);
-console.log('\n[package-win] Done — NSIS installer in release/ ("BookForge Setup *.exe").');
+console.log(`\n[package-win] Done — NSIS installer in release/ (BookForge-Setup-v${require('./app-version').computeVersion()}.exe).`);

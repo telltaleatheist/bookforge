@@ -35,6 +35,17 @@ const URLS = {
 
 const force = process.argv.includes('--force');
 
+/**
+ * The platform the binaries are FOR, which is not always the one running this:
+ * a Windows installer built on the Mac (docs/RELEASING.md) needs mutool.exe.
+ * `--platform win32` (or BOOKFORGE_TARGET_PLATFORM=win32) says so; the default
+ * is this machine.
+ */
+const TARGET_PLATFORM = (() => {
+  const i = process.argv.indexOf('--platform');
+  return (i >= 0 ? process.argv[i + 1] : process.env.BOOKFORGE_TARGET_PLATFORM) || process.platform;
+})();
+
 function log(msg) {
   console.log(`[mupdf] ${msg}`);
 }
@@ -296,15 +307,19 @@ async function setupMacOS() {
  */
 async function main() {
   log(`Setting up MuPDF ${MUPDF_VERSION} binaries...`);
-  log(`Platform: ${process.platform}, Arch: ${process.arch}`);
+  log(`Platform: ${TARGET_PLATFORM}${TARGET_PLATFORM === process.platform ? '' : ` (building on ${process.platform})`}, Arch: ${process.arch}`);
 
   try {
-    if (process.platform === 'win32') {
+    if (TARGET_PLATFORM === 'win32') {
       await setupWindows();
-    } else if (process.platform === 'darwin') {
+    } else if (TARGET_PLATFORM === 'darwin') {
+      if (process.platform !== 'darwin') {
+        error('The Mac binaries are compiled from source, which only works on a Mac.');
+        process.exit(1);
+      }
       await setupMacOS();
     } else {
-      error(`Unsupported platform: ${process.platform}`);
+      error(`Unsupported platform: ${TARGET_PLATFORM}`);
       error('You may need to compile MuPDF manually and place mutool in resources/bin/');
       process.exit(1);
     }
