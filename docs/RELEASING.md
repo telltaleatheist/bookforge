@@ -21,7 +21,7 @@ app-updater.json (shipped in the app)
 - **The release repo** is public (`bookforge-releases`) because the source repo is private. It holds installers only.
 - **A release is offered only once it is promoted.** Each release is first published as a *candidate*, which is a
   GitHub prerelease and invisible to the updater. Promoting clears the prerelease flag. Every installed BookForge
-  older than it then shows the pulsing **Update** button, within a day (the start-up check runs once a day) or
+  older than it then shows the pulsing **Update** button the next time it starts (every start checks; there is no timer) or
   immediately from **Settings > Check for updates…**.
 - **Every file is checked.** The release's `SHA256SUMS` lists each installer. The app refuses a download that does not
   match it.

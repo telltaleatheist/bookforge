@@ -35,13 +35,14 @@ export class AppUpdateService {
   private readonly notices = inject(NoticeService);
   private readonly api = (window as any).electron?.appUpdater as {
     check(): Promise<Answer<AppUpdateCheck>>;
-    checkIfDue(): Promise<Answer<AppUpdateCheck | null>>;
     download(): Promise<Answer<{ tag: string }>>;
     install(): Promise<Answer<true>>;
     outcome(): Promise<Answer<UpdateOutcome | null>>;
     onProgress(cb: (p: { got: number; total: number }) => void): () => void;
   } | undefined;
 
+  /** False in a browser (start:web): there is no installed app to update. */
+  readonly supported = !!this.api;
   /** The last check's answer, when it found a newer release. */
   readonly available = signal<AppUpdateCheck | null>(null);
   readonly phase = signal<AppUpdatePhase>('idle');
@@ -57,7 +58,12 @@ export class AppUpdateService {
 
   private started = false;
 
-  /** At start-up: say how the last update went, then check if one is due. */
+  /**
+   * At start-up: say how the last update went, then check. Every start checks
+   * and nothing checks on a timer (Owen, 2026-12-07: "it should check every
+   * time the app starts ... i dont want to hit the server constantly"): one
+   * small request to the release list per start.
+   */
   async start(): Promise<void> {
     if (!this.api || this.started) return;
     this.started = true;
@@ -68,9 +74,15 @@ export class AppUpdateService {
         ? `BookForge was updated to ${o.version}.`
         : `The update to ${o.version} did not finish. ${o.reason} BookForge ${o.from} is still installed.`);
     }
-    const due = await this.api.checkIfDue();
-    if (due.ok && due.value) this.take(due.value);
-    // A start-up check that could not reach the catalog says nothing: the next one tries again.
+    this.phase.set('checking');
+    try {
+      const r = await this.api.check();
+      if (r.ok) this.take(r.value);
+      // A start-up check that could not reach the catalog says nothing: the title bar's
+      // button still offers "Check for updates", and the next start tries again.
+    } finally {
+      this.phase.set('idle');
+    }
   }
 
   /** A check a person asked for. Answers in words for the caller to show. */

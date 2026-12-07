@@ -2023,7 +2023,6 @@ export interface ElectronAPI {
   appVersion: () => Promise<string>;
   appUpdater: {
     check: () => Promise<AppUpdaterAnswer>;
-    checkIfDue: () => Promise<AppUpdaterAnswer>;
     download: () => Promise<AppUpdaterAnswer>;
     install: () => Promise<AppUpdaterAnswer>;
     outcome: () => Promise<AppUpdaterAnswer>;
@@ -3467,7 +3466,6 @@ const electronAPI: ElectronAPI = {
   appVersion: () => ipcRenderer.invoke('app:get-version'),
   appUpdater: {
     check: () => ipcRenderer.invoke('app-updater:check'),
-    checkIfDue: () => ipcRenderer.invoke('app-updater:check-if-due'),
     download: () => ipcRenderer.invoke('app-updater:download'),
     install: () => ipcRenderer.invoke('app-updater:install'),
     outcome: () => ipcRenderer.invoke('app-updater:outcome'),

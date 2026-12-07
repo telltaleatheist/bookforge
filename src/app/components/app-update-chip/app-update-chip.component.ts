@@ -1,6 +1,9 @@
 /**
- * The Update button in the title bar's top right, beside the queue chip. It
- * shows only when a newer BookForge is released.
+ * BookForge's update button in the title bar's top right, beside the queue
+ * chip. It is always there (Owen, 2026-12-07: "maybe the update button should
+ * be there permanently, and if theres no update, it can say check for
+ * updates"): "Check for updates" checks now, and once a newer BookForge is
+ * found it becomes "Update <version>" and pulses.
  *
  * It pulses the way the MW3 launcher's UPDATE button does (Owen, 2026-12-07:
  * "it should pulse a color. orange maybe ... the pulsing happens on the mw3
@@ -16,6 +19,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 
 import { AppUpdateService } from '../../core/services/app-update.service';
+import { NoticeService } from '../../core/services/notice.service';
 import { DialogService } from '../../creamsicle-desktop/services/dialog.service';
 import { QueueTrayService } from '../../features/queue/services/queue-tray.service';
 
@@ -41,6 +45,15 @@ import { QueueTrayService } from '../../features/queue/services/queue-tray.servi
           @default { Update {{ a.release!.version.text }} }
         }
       </button>
+    } @else if (updates.supported) {
+      <button
+        type="button"
+        class="update quiet"
+        [disabled]="updates.phase() !== 'idle'"
+        (click)="checkNow()"
+      >
+        {{ updates.phase() === 'checking' ? 'Checking…' : 'Check for updates' }}
+      </button>
     }
   `,
   styles: [`
@@ -62,6 +75,24 @@ import { QueueTrayService } from '../../features/queue/services/queue-tray.servi
       cursor: pointer;
       -webkit-app-region: no-drag;
       font-variant-numeric: tabular-nums;
+    }
+
+    .update.quiet {
+      background: transparent;
+      border-color: var(--border-default);
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .update.quiet:hover:not(:disabled) {
+      border-color: #b07414;
+      color: var(--text-primary);
+    }
+
+    .update.quiet:disabled {
+      background: transparent;
+      border-color: var(--border-default);
+      color: var(--text-secondary);
     }
 
     .update.pulse {
@@ -94,12 +125,19 @@ import { QueueTrayService } from '../../features/queue/services/queue-tray.servi
 export class AppUpdateChipComponent {
   readonly updates = inject(AppUpdateService);
   private readonly dialog = inject(DialogService);
+  private readonly notices = inject(NoticeService);
   private readonly queue = inject(QueueTrayService);
 
   private readonly busy = computed(() => {
     const c = this.queue.chip();
     return c.state === 'running' ? `${c.verb} ${c.title}`.trim() : null;
   });
+
+  /** "Check for updates": a newer release turns this into the Update button; otherwise a notice says why not. */
+  async checkNow(): Promise<void> {
+    const said = await this.updates.checkNow();
+    if (!this.updates.available()) this.notices.notify(said);
+  }
 
   async press(): Promise<void> {
     const a = this.updates.available();

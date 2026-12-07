@@ -86,8 +86,8 @@ function toolPathText(raw: string | boolean | undefined): string {
             <span class="section-icon">🧭</span>
             <span class="section-name">Run guided setup…</span>
           </button>
-          <!-- An action too: BookForge's own update (the title bar's Update button
-               shows a release the daily check found; this asks now). -->
+          <!-- An action too: BookForge's own update (the title bar's button does the
+               same; every start checks). -->
           <button class="section-item guided-setup" [disabled]="appUpdates.phase() !== 'idle'" (click)="checkForUpdates()">
             <span class="section-icon">⬆️</span>
             <span class="section-name">{{ appUpdates.phase() === 'checking' ? 'Checking…' : 'Check for updates…' }}</span>

@@ -550,7 +550,7 @@ export class App implements OnInit {
     // same shell but must not start a second copy of the same downloads.
     if (!this.isStandaloneWindow()) {
       this.destroyRef.onDestroy(this.setupDownloads.watchForUpgrades());
-      // BookForge's own update: how the last one went, then the daily check.
+      // BookForge's own update: how the last one went, then a check (every start).
       // Main window only, for the same reason: one check, one download.
       void this.appUpdates.start();
     }
