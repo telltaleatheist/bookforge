@@ -246,6 +246,10 @@
     },
     "win": {
       "target": "nsis",
+      "files": [
+        "!node_modules/@img/sharp-darwin-*/**",
+        "!node_modules/@img/sharp-libvips-darwin-*/**"
+      ],
       "icon": "bookforge-icon.png",
       "extraResources": [
         {
@@ -260,7 +264,9 @@
           "from": "resources/bin",
           "to": "bin",
           "filter": [
-            "*.dll"
+            "VCRUNTIME140.dll",
+            "VCRUNTIME140_1.dll",
+            "MSVCP140.dll"
           ]
         },
         {

@@ -201,11 +201,26 @@ async function compileMacOS(sourceDir, arch) {
 /**
  * Setup for Windows
  */
+/**
+ * mutool.exe imports the Visual C++ runtime, which mupdf's zip does not carry.
+ * The copies in vendor/vc-runtime-x64 (README there) go beside it, so the
+ * installer does not depend on the Redistributable being on the user's PC, or on
+ * whatever DLLs happen to sit in the building machine's resources/bin.
+ */
+function placeVcRuntime() {
+  const from = path.join(__dirname, '..', 'vendor', 'vc-runtime-x64');
+  for (const name of ['VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll']) {
+    fs.copyFileSync(path.join(from, name), path.join(RESOURCES_BIN, name));
+  }
+  log('Placed the Visual C++ runtime beside mutool.exe');
+}
+
 async function setupWindows() {
   const binaryPath = path.join(RESOURCES_BIN, 'mutool.exe');
 
   if (existsSync(binaryPath) && !force) {
     log('mutool.exe already exists, skipping (use --force to re-download)');
+    placeVcRuntime();
     return;
   }
 
@@ -233,6 +248,7 @@ async function setupWindows() {
 
   fs.copyFileSync(mutoolSrc, binaryPath);
   log(`Installed mutool.exe to ${binaryPath}`);
+  placeVcRuntime();
 
   // Cleanup
   fs.rmSync(TEMP_DIR, { recursive: true, force: true });
