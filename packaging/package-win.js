@@ -42,6 +42,38 @@ function fail(msg) {
   process.exit(1);
 }
 
+/*
+ * OFF WINDOWS (the Mac, docs/RELEASING.md), the app's own native code must be
+ * the Windows build while the build TOOLS stay the Mac's. `npm ci --os=win32`
+ * would swap both (esbuild then refuses to run), so the checkout is installed
+ * normally and only sharp's Windows binary, a separate npm package, is added
+ * here at the version sharp asks for. better-sqlite3 needs nothing: electron-
+ * builder fetches its prebuilt Windows binary for the target Electron.
+ */
+function addWindowsNativeBinaries() {
+  if (process.platform === 'win32') return;
+  const fs = require('fs');
+  const sharpPkg = require(path.join(repoRoot, 'node_modules', 'sharp', 'package.json'));
+  const want = (sharpPkg.optionalDependencies || {})['@img/sharp-win32-x64'];
+  if (!want) fail(`sharp ${sharpPkg.version} names no @img/sharp-win32-x64 version`);
+  const dest = path.join(repoRoot, 'node_modules', '@img', 'sharp-win32-x64');
+  const have = fs.existsSync(path.join(dest, 'package.json')) ? require(path.join(dest, 'package.json')).version : null;
+  if (have === want) return;
+  console.log(`\n[package-win] adding @img/sharp-win32-x64@${want} (Windows build of sharp)`);
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'sharp-win-'));
+  try {
+    const tgz = execSync(`npm pack @img/sharp-win32-x64@${want} --silent`, { cwd: tmp, encoding: 'utf8' }).trim().split('\n').pop();
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(dest, { recursive: true });
+    execSync(`tar -xzf "${path.join(tmp, tgz)}" -C "${dest}" --strip-components=1`, { stdio: 'inherit' });
+  } catch (err) {
+    fail(`could not add @img/sharp-win32-x64@${want}: ${err.message}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+addWindowsNativeBinaries();
+
 // ── Pipeline ─────────────────────────────────────────────────────────────────
 // The final step builds the NSIS installer directly (build.win.target = nsis),
 // replacing the former --dir + Inno Setup steps.
