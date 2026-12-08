@@ -34,6 +34,14 @@ const FH = require(path.join(NARRATOR, 'session', 'flac-header.js'));
 const { ENGINE_PROFILES, PRE_FLIP_EDGES, profileFor } = require(path.join(NARRATOR, 'assemble', 'engine-profiles.js'));
 
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'narrator-session-cases.json'), 'utf8'));
+
+/**
+ * Engines added after the Python fixture was frozen: they have an assembly profile the Python never
+ * knew, so a refusal that lists the known engines lists them too. Fish Audio Drama 3, 2026-12-08.
+ */
+const POST_FLIP_ENGINES = ['drama3'];
+const withPostFlipEngines = (text) => text.replace(/\(known: ([^)]*)\)/, (_, list) =>
+  `(known: ${[...list.split(', '), ...POST_FLIP_ENGINES].sort().join(', ')})`);
 const compat = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'narrator-py-compat.json'), 'utf8'));
 
 let passed = 0;
@@ -126,7 +134,8 @@ function refusalWords(text) {
 
   // ── What pre-flip sessions were rendered under: a wrong row clicks at every join ───
   await check('the pre-flip record equals engine_profiles.py', () => {
-    assert.deepStrictEqual(Object.keys(ENGINE_PROFILES).sort(), Object.keys(fixture.profiles).sort());
+    // Drama 3 (2026-12-08) came after the flip: it has a profile and no pre-flip record.
+    assert.deepStrictEqual(Object.keys(ENGINE_PROFILES).sort(), [...Object.keys(fixture.profiles), ...POST_FLIP_ENGINES].sort());
     assert.deepStrictEqual(Object.keys(PRE_FLIP_EDGES).sort(), Object.keys(fixture.profiles).sort());
     for (const [id, row] of Object.entries(fixture.profiles)) {
       assert.strictEqual(profileFor(id).id, id);
@@ -159,7 +168,7 @@ function refusalWords(text) {
       }
       if (c.refused !== undefined) {
         assert.strictEqual(text, undefined, 'the Python refused and this built');
-        assert.strictEqual(refusalWords(refused), refusalWords(c.refused));
+        assert.strictEqual(refusalWords(refused), refusalWords(withPostFlipEngines(c.refused)));
       } else {
         assert.strictEqual(refused, undefined, `the Python built and this refused: ${refused}`);
         assert.strictEqual(text, c.text);

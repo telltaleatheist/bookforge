@@ -11,7 +11,7 @@
  * The engine ids a session or a Crucible can name. `orpheus` is retired and nothing renders it, but old
  * sessions record it, so it still has a spelling. `xtts` is retired and is not one.
  */
-export type NarratorEngineId = 'orpheus' | 'higgs';
+export type NarratorEngineId = 'orpheus' | 'higgs' | 'drama3';
 
 /**
  * It is NOT the same string as BookForge's engine id for Higgs: BookForge says `higgs`, narrator says
@@ -20,6 +20,8 @@ export type NarratorEngineId = 'orpheus' | 'higgs';
 const NARRATOR_ENGINE_ENV: Record<NarratorEngineId, string> = {
   orpheus: 'orpheus',
   higgs: 'higgs-v3',
+  // Fish Audio Drama 3 (Crucible CRU-54): the same word on both sides.
+  drama3: 'drama3',
 };
 
 /** BookForge's engine id as narrator spells it: the `tts_engine` a session records. */

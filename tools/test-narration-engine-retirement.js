@@ -86,9 +86,11 @@ const pyCode = (src) => src.replace(/^\s*#[^\n]*$/gm, '');
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('the narration picker');
 
-check('offers exactly one engine, and it is Higgs', () => {
-  assert.deepStrictEqual([...caps.narrationEngineOrder()], ['higgs'],
-    'the narration picker\'s list is not exactly [higgs]');
+// Two since 2026-12-08: Fish Audio Drama 3 joined Higgs (Owen: "lets work on getting bookforge
+// capable of using the fish 35b moe voice model"). Orpheus stays out.
+check('offers exactly Higgs and Drama 3', () => {
+  assert.deepStrictEqual([...caps.narrationEngineOrder()], ['higgs', 'drama3'],
+    'the narration picker\'s list is not exactly [higgs, drama3]');
 });
 
 check('offers no engine that is marked retired', () => {

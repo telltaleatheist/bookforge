@@ -33,6 +33,12 @@ export interface NarrationVoice {
   readonly value: string;
   readonly label: string;
   /**
+   * The engine this voice renders on. The catalog states it on every row
+   * (`higgsNarrationVoices`); absent reads as Higgs, which every voice was
+   * until Drama 3 joined on 2026-12-08.
+   */
+  readonly engine?: 'higgs' | 'drama3';
+  /**
    * Why this voice cannot be chosen, or absent when it can.
    *
    * A voice that is LISTED but not RENDERABLE is a real state — a Higgs catalog
@@ -67,12 +73,15 @@ export interface NarrationVoice {
 export function narrationVoicesFor(
   engine: string,
   catalog: {
+    /** The whole catalog, every engine's rows: each says its own `engine`. */
     readonly higgs: readonly NarrationVoice[];
   },
 ): readonly NarrationVoice[] {
   switch (engine) {
     case 'higgs':
-      return catalog.higgs;
+      return catalog.higgs.filter((v) => (v.engine ?? 'higgs') === 'higgs');
+    case 'drama3':
+      return catalog.higgs.filter((v) => v.engine === 'drama3');
     // Retired, but still reachable from a saved setting or an old job record
     // being displayed. EMPTY, and that is the only honest answer left: these
     // engines' voice catalogs were removed from the build on 2026-09-05 (the

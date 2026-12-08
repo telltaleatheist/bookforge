@@ -621,7 +621,9 @@ export async function generateCandidates(params: GenerateCandidatesParams): Prom
   // For Higgs the voice is a CATALOG id resolved through the same function the
   // render's argv uses (override included); every other engine is refused by
   // name inside `crucibleVoiceFor`, and `fineTuned` is what it names.
-  const voiceId = settings.ttsEngine === 'higgs' ? higgsModelForJob(settings).id : settings.fineTuned;
+  // Both Crucible engines name their voice through the catalog (Drama 3 since 2026-12-08).
+  const voiceId = settings.ttsEngine === 'higgs' || settings.ttsEngine === 'drama3'
+    ? higgsModelForJob(settings).id : settings.fineTuned;
 
   let ladder;
   try {

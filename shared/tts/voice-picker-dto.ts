@@ -25,6 +25,8 @@
 export interface VoicePickerVoice {
   value: string;
   label: string;
+  /** The engine it renders on, from the catalog row it maps to. The modal lists one engine's voices. */
+  engine: 'higgs' | 'drama3';
   /** The machines that can render it. Empty means none can, and `unavailable` says why. */
   servers: string[];
   /**

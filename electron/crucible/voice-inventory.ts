@@ -84,6 +84,12 @@ export interface InventoryVoice {
    * row for which the local disk is the right authority after all.
    */
   readonly needsReference: boolean;
+  /**
+   * False when this MACHINE cannot run the voice's engine at all (the PC's
+   * Drama 3 rows until Crucible CRU-56). Unlike `loadable`, this is about the
+   * arm, not the artifact.
+   */
+  readonly backendSupported: boolean;
 }
 
 /**
@@ -205,6 +211,7 @@ export async function readVoiceInventory(
         reason: v.reason,
         narratorEngine: v.narratorEngine,
         needsReference: v.needsReference,
+        backendSupported: v.backendSupported,
       })),
     };
   }));
@@ -410,6 +417,8 @@ export function narratorEnginesServed(inventory: VoiceInventory): string[] {
     if (entry.state !== 'answered') continue;
     for (const voice of entry.voices) {
       if (voice.narratorEngine === null) continue;
+      // A row the machine says its backend cannot run is not evidence it runs the engine.
+      if (voice.backendSupported === false) continue;
       const id = voice.narratorEngine.trim();
       if (id !== '') seen.add(id);
     }

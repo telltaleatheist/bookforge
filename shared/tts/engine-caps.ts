@@ -51,6 +51,12 @@
 /**
  * THE ENGINES A NARRATION RUN CAN BE RENDERED IN TODAY.
  *
+ * TWO SINCE 2026-12-08: Fish Audio Drama 3 (`drama3`) joined Higgs (Owen: "lets work on getting
+ * bookforge capable of using the fish 35b moe voice model"). Both are served by Crucible on the same
+ * job calls; a voice's engine is its `GET /v1/voices` row's `narrator_engine`, and BookForge offers
+ * only the RELEASED voices a Crucible lists (Owen, same day: "bookforge should be using the official
+ * models we put in crucible, not the test models"). What follows is the one-engine history.
+ *
  * ONE, on purpose (Owen, 2026-09-14): "orpheus is deprecated too but hasnt been
  * removed yet. higgs is the frontier." Higgs is the one narration engine.
  *
@@ -66,7 +72,7 @@
  * type for "an id this build recognises" that is not the same type as "an id
  * this build will render".
  */
-export type TtsEngineId = 'higgs';
+export type TtsEngineId = 'higgs' | 'drama3';
 
 /**
  * Engine ids that exist ONLY in records and saved settings written before the
@@ -317,6 +323,27 @@ export const TTS_ENGINES: Record<TTSEngine, TtsEngineCaps> = {
     retired: null,
   },
 
+  drama3: {
+    id: 'drama3',
+    displayName: 'Drama 3',
+    statusText: 'Fish Audio Drama 3 · fine-tune or zero-shot clone',
+    // Served by Crucible like Higgs; whether a machine runs it is that server's
+    // answer (`backend_supported` on its voice rows), never a component here.
+    requiresComponent: null,
+    runtime: 'native',
+    device: { cpuCapable: false, gpuRequired: true },
+    // audio.cpp renders one chunk at a time (the server's max_num_seqs is 1).
+    maxWorkers: 1,
+    // Voices are the catalog rows marked `"engine": "drama3"`, each the
+    // BookForge name of a voice a Crucible lists.
+    voices: { kind: 'preset', presets: [], canClone: true },
+    // Sampling is the VOICE's, stated by its /v1/voices row and applied by the
+    // server. No slider: a control here would be a second answer to a fact
+    // Crucible owns.
+    sampling: {},
+    retired: null,
+  },
+
   xtts: {
     id: 'xtts',
     displayName: 'XTTS',
@@ -396,7 +423,7 @@ export const TTS_ENGINES: Record<TTSEngine, TtsEngineCaps> = {
  * the removal and the list had not been touched. A ruling recorded in prose is
  * not a ruling implemented in code.
  */
-const SELECTABLE_ORDER: readonly TtsEngineId[] = ['higgs'];
+const SELECTABLE_ORDER: readonly TtsEngineId[] = ['higgs', 'drama3'];
 
 /**
  * Is this string one of the engines this build has?

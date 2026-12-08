@@ -88,6 +88,8 @@ export interface VoiceOffer {
 export function voiceOffer(
   picker: VoicePickerDto | null,
   catalog: readonly NarrationVoice[],
+  /** The engine the modal has selected: the servers' list carries every engine's voices. */
+  engine: string,
 ): VoiceOffer {
   if (picker !== null) {
     return {
@@ -95,13 +97,13 @@ export function voiceOffer(
       sections: picker.sections.map((section) => ({
         label: section.label,
         locks: section.locks,
-        voices: section.voices.map((v) => ({
+        voices: section.voices.filter((v) => v.engine === engine).map((v) => ({
           value: v.value,
           label: v.label,
           unavailable: v.unavailable,
           ...(v.chosenLabel ? { chosenLabel: v.chosenLabel } : {}),
         })),
-      })),
+      })).filter((section) => section.voices.length > 0),
     };
   }
   return {

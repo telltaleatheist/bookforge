@@ -136,6 +136,7 @@ import {
   type CrucibleRowChunk,
 } from '../../shared/listen-client/crucible-rows.js';
 import { CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE, CrucibleRenderRefused, crucibleVoiceFor } from './render';
+import { listHiggsModels, voiceEngineOf } from '../higgs-models';
 import { bandFromVoiceRow, venuePackingCeiling, type CrucibleVoiceBand } from './voice-band';
 import { decideWhereGenerationRuns, type VenueHost } from './generation-venue';
 import { recordCrucibleStreamRow, takeChunkGuards } from '../chunk-guard-ledger';
@@ -844,10 +845,12 @@ export class CrucibleStreamingEngine {
   isSessionActive = (): boolean => this.live !== null;
 
   getAvailableVoices = (): string[] => {
-    // Every Crucible voice is higgs-v3 (`crucibleVoiceFor` refuses Orpheus by
-    // name), so on the Orpheus selection a Crucible offers nothing.
+    // Listen streams Higgs only (`StreamEngineName`), so on any other selection a
+    // Crucible offers nothing here.
     if (this.deps.selectedEngine() !== 'higgs') return [];
-    const mapped = Object.keys(CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE);
+    // The map holds Drama 3 voices too since 2026-12-08; Listen offers the Higgs ones.
+    const drama3 = new Set(listHiggsModels().filter((m) => voiceEngineOf(m) === 'drama3').map((m) => m.id));
+    const mapped = Object.keys(CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE).filter((id) => !drama3.has(id));
     const rows = this.serverRows;
     if (rows === null) return mapped;
     return mapped.filter((id) => rows.some((row) => row.id === CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE[id]));

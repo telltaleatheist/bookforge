@@ -53,10 +53,12 @@ function check(name, fn) {
 function picker(sections, { missing = [], complete = true, engines = ['higgs'] } = {}) {
   return { sections, engines, missing, complete, askedAt: new Date().toISOString() };
 }
-const pv = (value, { label = value, unavailable = null, servers = ['3090 Ti'] } = {}) =>
-  ({ value, label, servers, unavailable });
+const pv = (value, { label = value, unavailable = null, servers = ['3090 Ti'], engine = 'higgs' } = {}) =>
+  ({ value, label, servers, unavailable, engine });
 const section = (label, voices, { locks = false, servers = ['3090 Ti'] } = {}) =>
   ({ label, servers, locks, voices });
+/** The offer as the modal builds it with an engine selected; Higgs unless a check says otherwise. */
+const offerFor = (p, catalog, engine = 'higgs') => vc.voiceOffer(p, catalog, engine);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Offered ⇒ accepted. The whole point of the module.
@@ -70,7 +72,7 @@ check('a voice the picker offers is ACCEPTED even when the local catalog lacks i
    * Before the one-list rule this was drawn in the dropdown and then refused
    * with "is not a Higgs voice on this machine".
    */
-  const offer = vc.voiceOffer(
+  const offer = offerFor(
     picker([section('3090 Ti', [pv('mistborn'), pv('deathstalker')])]),
     [{ value: 'deathstalker', label: 'Deathstalker' }],
   );
@@ -81,7 +83,7 @@ check('a voice the picker offers is ACCEPTED even when the local catalog lacks i
 });
 
 check('every voice in every section is accepted — no section is validated away', () => {
-  const offer = vc.voiceOffer(picker([
+  const offer = offerFor(picker([
     section('Every server', [pv('deathstalker'), pv('default')], { servers: ['3090 Ti', 'M1 Ultra'] }),
     section('M1 Ultra', [pv('mistborn')], { locks: true, servers: ['M1 Ultra'] }),
   ]), []);
@@ -96,7 +98,7 @@ check('a voice the picker marks unavailable is refused IN THE PICKER\'S WORDS', 
    * and "no reference clip on this machine" send a person to two different
    * places, and the catalog only ever knows the second.
    */
-  const offer = vc.voiceOffer(picker([
+  const offer = offerFor(picker([
     section('3090 Ti', [pv('mistborn', {
       label: 'Mistborn',
       unavailable: '3090 Ti: the weights are not pulled. Pull them on that host.',
@@ -111,7 +113,7 @@ check('a voice the picker marks unavailable is refused IN THE PICKER\'S WORDS', 
 });
 
 check('a voice NO server serves is refused, and the sentence names the servers', () => {
-  const offer = vc.voiceOffer(picker([section('3090 Ti', [pv('deathstalker')])]), []);
+  const offer = offerFor(picker([section('3090 Ti', [pv('deathstalker')])]), []);
   const why = vc.refuseVoiceChoice(offer, 'leah', 'Higgs');
   assert.ok(why, 'a voice nothing serves was accepted');
   assert.match(why, /leah/, 'the refusal does not name the voice');
@@ -127,7 +129,7 @@ check('a voice NO server serves is refused, and the sentence names the servers',
 console.log('nobody answered');
 
 check('the catalog is the offer, and it says so', () => {
-  const offer = vc.voiceOffer(null, [
+  const offer = offerFor(null, [
     { value: 'deathstalker', label: 'Deathstalker' },
     { value: 'default', label: 'Default' },
   ]);
@@ -139,7 +141,7 @@ check('the catalog is the offer, and it says so', () => {
 });
 
 check("a catalog refusal names THIS MACHINE's catalog, not a server", () => {
-  const offer = vc.voiceOffer(null, [{ value: 'deathstalker', label: 'Deathstalker' }]);
+  const offer = offerFor(null, [{ value: 'deathstalker', label: 'Deathstalker' }]);
   const why = vc.refuseVoiceChoice(offer, 'mistborn', 'Higgs');
   assert.match(why, /catalog/, 'the catalog refusal does not say where it looked');
   assert.ok(!/Crucible server/.test(why),
@@ -147,7 +149,7 @@ check("a catalog refusal names THIS MACHINE's catalog, not a server", () => {
 });
 
 check("a catalog voice with no clip is refused in the CATALOG's words", () => {
-  const offer = vc.voiceOffer(null, [{
+  const offer = offerFor(null, [{
     value: 'zeroshot-deathstalker',
     label: 'Deathstalker (Zero-shot) — not installed yet',
     unavailable: 'no clip at <userData>/runtime/higgs-models/refs/ds.wav. Record one first.',
@@ -167,14 +169,27 @@ check('an EMPTY offer refuses nothing — it is not evidence', () => {
   // The servers are asked on every open and the catalog loads asynchronously.
   // Refusing on "the list has nothing in it" would block the button for the
   // second the modal takes to fill, and would clear a perfectly good voice.
-  assert.strictEqual(vc.refuseVoiceChoice(vc.voiceOffer(null, []), 'deathstalker', 'Higgs'), null);
-  assert.strictEqual(vc.refuseVoiceChoice(vc.voiceOffer(picker([]), []), 'deathstalker', 'Higgs'), null);
+  assert.strictEqual(vc.refuseVoiceChoice(offerFor(null, []), 'deathstalker', 'Higgs'), null);
+  assert.strictEqual(vc.refuseVoiceChoice(offerFor(picker([]), []), 'deathstalker', 'Higgs'), null);
+});
+
+check('the servers\' list offers only the selected engine\'s voices (Drama 3, 2026-12-08)', () => {
+  const p = picker([
+    section('Every server', [pv('deathstalker')], { servers: ['3090 Ti', 'M1 Ultra'] }),
+    section('M1 Ultra', [pv('deathstalker-drama3', { engine: 'drama3' })], { locks: true, servers: ['M1 Ultra'] }),
+  ], { engines: ['higgs', 'drama3'] });
+  const higgs = offerFor(p, [], 'higgs');
+  assert.deepStrictEqual(vc.offeredVoices(higgs).map((v) => v.value), ['deathstalker']);
+  assert.deepStrictEqual(higgs.sections.map((s) => s.label), ['Every server'], 'an emptied section is still drawn');
+  const drama3 = offerFor(p, [], 'drama3');
+  assert.deepStrictEqual(vc.offeredVoices(drama3).map((v) => v.value), ['deathstalker-drama3']);
+  assert.ok(vc.refuseVoiceChoice(drama3, 'deathstalker', 'Drama 3'), 'a Higgs voice was accepted for a Drama 3 run');
 });
 
 check('NO voice at all is always refused, whoever is answering', () => {
   // `selectEngine` clears the voice on purpose rather than substituting one;
   // this is the sentence that says so. It must not depend on the list.
-  for (const offer of [vc.voiceOffer(null, []), vc.voiceOffer(picker([section('3090 Ti', [pv('x')])]), [])]) {
+  for (const offer of [offerFor(null, []), offerFor(picker([section('3090 Ti', [pv('x')])]), [])]) {
     const why = vc.refuseVoiceChoice(offer, '', 'Higgs');
     assert.ok(why, 'an empty voice was accepted');
     assert.match(why, /Higgs/, 'the refusal does not name the engine');

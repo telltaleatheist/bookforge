@@ -546,9 +546,17 @@ async function voiceMapChecks() {
     });
   });
 
-  await check('an Orpheus job is refused: every Crucible voice is higgs-v3', () => {
+  await check('an Orpheus job is refused: a Crucible serves Higgs and Drama 3 voices', () => {
     assert.throws(() => render.crucibleVoiceFor('orpheus', 'mistborn'), (err) => {
       assert.strictEqual(err.code, 'crucible_engine_unsupported');
+      return true;
+    });
+  });
+
+  await check('a Drama 3 job naming a Higgs voice is refused by name (2026-12-08)', () => {
+    assert.throws(() => render.crucibleVoiceFor('drama3', 'deathstalker'), (err) => {
+      assert.strictEqual(err.code, 'crucible_voice_engine_mismatch');
+      assert.match(err.message, /renders on higgs/);
       return true;
     });
   });

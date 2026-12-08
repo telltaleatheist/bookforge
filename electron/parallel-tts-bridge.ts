@@ -2641,9 +2641,10 @@ function narratorEngineFor(settings: ParallelTtsSettings): NarratorEngineId {
    */
   assertRunnableTtsEngine(settings.ttsEngine);
   if (settings.ttsEngine === 'higgs') return 'higgs';
+  if (settings.ttsEngine === 'drama3') return 'drama3';
   if (settings.ttsEngine === 'orpheus') return 'orpheus';
   throw new Error(
-    `TTS engine '${settings.ttsEngine}' cannot render: narrator serves orpheus and higgs. ` +
+    `TTS engine '${settings.ttsEngine}' cannot render: narrator serves orpheus, higgs and drama3. ` +
       'XTTS was retired 2026-09-04 and its sessions load read-only.',
   );
 }

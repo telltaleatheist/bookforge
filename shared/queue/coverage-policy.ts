@@ -89,6 +89,8 @@
 const COVERAGE_AUDITED: Readonly<Record<string, boolean>> = {
   orpheus: false,
   'higgs-v3': true,
+  // Drama 3 (2026-12-08) has no duration guard of its own either: Higgs's reason applies.
+  drama3: true,
 };
 
 /**
@@ -103,6 +105,7 @@ const ENGINE_ALIASES: Readonly<Record<string, string>> = {
   orpheus: 'orpheus',
   higgs: 'higgs-v3',
   'higgs-v3': 'higgs-v3',
+  drama3: 'drama3',
 };
 
 /**

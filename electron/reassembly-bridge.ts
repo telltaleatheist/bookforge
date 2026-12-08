@@ -569,6 +569,7 @@ async function narratorEngineForSession(processDir: string): Promise<string> {
     if (id === 'orpheus') return 'orpheus';
     // Both spellings of Higgs land on narrator's, which is the one an argv may carry.
     if (id === 'higgs' || id === 'higgs-v3') return 'higgs-v3';
+    if (id === 'drama3') return 'drama3';
     return null;
   };
 
@@ -577,7 +578,7 @@ async function narratorEngineForSession(processDir: string): Promise<string> {
     throw new Error(
       recorded
         ? `This session's session-state.json records tts_engine '${recorded}', which narrator `
-          + 'cannot assemble. It serves orpheus and higgs-v3; XTTS was retired 2026-09-04 and '
+          + 'cannot assemble. It serves orpheus, higgs-v3 and drama3; XTTS was retired 2026-09-04 and '
           + 'its sessions load read-only.'
         : 'This session\'s session-state.json records no tts_engine, so there is nothing to '
           + 'assemble it as. narrator writes that field on every prep — a session without it was '

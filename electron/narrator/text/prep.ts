@@ -25,6 +25,10 @@ import { normalizeText } from './normalize';
 import { DEFAULT_WALLS, SourceKind, chunkDocument } from './paragraph-packer';
 
 export const HIGGS_V3 = 'higgs-v3';
+/** Fish Audio Drama 3 (2026-12-08): bare speech like Higgs, so the same prep and a gaps file. */
+export const DRAMA3 = 'drama3';
+/** The engines prep packs for. Both emit bare speech and take their silences from gaps.json. */
+const PREP_ENGINES: readonly string[] = [HIGGS_V3, DRAMA3];
 const STATE_VERSION = 2;
 const PREPARED_STATUS = 'prepared';
 const GAPS_FILENAME = 'gaps.json';
@@ -110,7 +114,7 @@ function sentenceGapFromEnv(): number {
   return DEFAULT_SENTENCE_GAP;
 }
 
-async function writeGapsFile(sentencesDir: string, chapters: readonly string[][], stated: number | undefined, log: (line: string) => void): Promise<void> {
+async function writeGapsFile(sentencesDir: string, engine: string, chapters: readonly string[][], stated: number | undefined, log: (line: string) => void): Promise<void> {
   const floor = stated ?? sentenceGapFromEnv();
   const gaps: Record<string, unknown> = {};
   let index = 0;
@@ -123,8 +127,8 @@ async function writeGapsFile(sentencesDir: string, chapters: readonly string[][]
   }
   await fsp.mkdir(sentencesDir, { recursive: true });
   const file = path.join(sentencesDir, GAPS_FILENAME);
-  await fsp.writeFile(file, pyJsonDumpsAscii({ version: GAPS_VERSION, engine: HIGGS_V3, gaps }));
-  log(`[gaps] ${HIGGS_V3} does not pad its own audio: wrote ${index} gap(s) to ${file}`);
+  await fsp.writeFile(file, pyJsonDumpsAscii({ version: GAPS_VERSION, engine, gaps }));
+  log(`[gaps] ${engine} does not pad its own audio: wrote ${index} gap(s) to ${file}`);
 }
 
 interface Chapters {
@@ -263,8 +267,8 @@ export async function prepSession(
   writeCover: (book: EpubBook, processDir: string, filenameNoExt: string, log: (line: string) => void) => Promise<string | boolean>,
   log: (line: string) => void,
 ): Promise<PrepOutcome> {
-  if (options.ttsEngine !== HIGGS_V3) {
-    throw new UnsupportedEngine(`narrator preps for ['${HIGGS_V3}'], not '${options.ttsEngine}'. The Orpheus prep was retired with its engine.`);
+  if (!PREP_ENGINES.includes(options.ttsEngine)) {
+    throw new UnsupportedEngine(`narrator preps for [${PREP_ENGINES.map((e) => `'${e}'`).join(', ')}], not '${options.ttsEngine}'. The Orpheus prep was retired with its engine.`);
   }
   const epubPath = path.resolve(epubPathInput);
   await acceptEpub(epubPath);
@@ -400,7 +404,7 @@ export async function prepSession(
     };
 
     // Before the state, so a session is never left promising an engine whose gap file failed to appear.
-    await writeGapsFile(sentencesDir, chapters, options.sentenceGap, log);
+    await writeGapsFile(sentencesDir, options.ttsEngine, chapters, options.sentenceGap, log);
     const statePath = await saveSessionState(processDir, state);
     log(`Session state saved to ${statePath}`);
     return { state, statePath, processDir, sessionDir };

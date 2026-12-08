@@ -1377,7 +1377,7 @@ export class NarrationModalComponent {
    * every refusal; this is the only place either is built.
    */
   private readonly offer = computed(() =>
-    voiceOffer(this.voices.voicePicker(), this.voices.voicesFor(this.engine())));
+    voiceOffer(this.voices.voicePicker(), this.voices.voicesFor(this.engine()), this.engine()));
 
   /**
    * The voices this engine can be asked for.

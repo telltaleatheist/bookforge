@@ -460,6 +460,19 @@ export interface HiggsModel {
   speakerName?: string;
   /** Which of BookForge's rule sets applies. See HiggsVoiceKind. */
   kind: HiggsVoiceKind;
+  /**
+   * THE ENGINE THIS VOICE RENDERS ON. Absent is Higgs, which every row was
+   * until 2026-12-08. `"drama3"` is a Fish Audio Drama 3 voice (Owen: "lets work
+   * on getting bookforge capable of using the fish 35b moe voice model").
+   *
+   * A Drama 3 row is a NAME AND A LABEL ONLY. Its weights, sampling, band, pace
+   * and sample rate are the Crucible's (its GET /v1/voices row), and it never
+   * had a local arm, so it names no checkpoint location, no clips and no
+   * download source. It is listed here only once Crucible lists it as a released
+   * voice (Owen, 2026-12-08: "bookforge should be using the official models we
+   * put in crucible, not the test models"). See `isCrucibleOnlyVoice`.
+   */
+  engine?: 'drama3';
   engineVersion: string;
   voice: HiggsVoiceRef;
   license: string;
@@ -691,7 +704,7 @@ function refuseAbsentArtifact(
     refuseMissingReferenceClip(model, userDataDir);
     return;
   }
-  if (model.kind === 'checkpoint' && arm === 'darwin') {
+  if (model.kind === 'checkpoint' && arm === 'darwin' && !isCrucibleOnlyVoice(model)) {
     const dir = higgsCheckpointDirFor(model, arm, userDataDir);
     if (!fs.existsSync(dir)) {
       throw new Error(
@@ -790,6 +803,7 @@ function refuseRetiredCheckpointDir(model: HiggsModel): void {
  * inside narrator with a path nobody on this machine has ever seen.
  */
 function refuseUnstagedCheckpoint(model: HiggsModel): void {
+  if (isCrucibleOnlyVoice(model)) return;
   if (model.kind !== 'checkpoint') return;
   higgsCheckpointPathFor(model, thisMachineArm());
 }
@@ -804,6 +818,7 @@ function refuseUnstagedCheckpoint(model: HiggsModel): void {
  * the wire format.
  */
 function refuseMalformedVoice(model: HiggsModel): void {
+  if (refuseMalformedEngine(model)) return;
   refuseMalformedSource(model);
   if (model.chunkGap !== undefined) refuseMalformedChunkGap(model, model.chunkGap);
   for (const arm of ['served', 'mlx'] as const) {
@@ -1229,10 +1244,63 @@ function refuseOversizedReference(model: HiggsModel, arm: HiggsCheckpointArm): v
  * Absent fields stay absent. A caller can tell "this voice declares nothing"
  * from "this voice declares 600".
  */
+/**
+ * Is this a voice that exists only on a Crucible: a Drama 3 row (`engine`)?
+ *
+ * Such a voice has no local arm, so every rule about where THIS machine keeps
+ * its weights or clips is not a question it can be asked.
+ */
+export function isCrucibleOnlyVoice(model: HiggsModel): boolean {
+  return model.engine === 'drama3';
+}
+
+/** The engine a catalog voice renders on, in BookForge's spelling. */
+export function voiceEngineOf(model: HiggsModel): 'higgs' | 'drama3' {
+  return model.engine === 'drama3' ? 'drama3' : 'higgs';
+}
+
+/**
+ * A row's `engine`, checked. Answers true when the row is a Drama 3 voice and
+ * this function has checked its whole shape, so the Higgs rules below are not
+ * applied to it.
+ */
+function refuseMalformedEngine(model: HiggsModel): boolean {
+  const engine = (model as { engine?: unknown }).engine;
+  if (engine === undefined) return false;
+  if (engine !== 'drama3') {
+    throw new Error(
+      `Voice "${model.id}" names engine ${JSON.stringify(engine)}. The catalog knows "drama3", `
+        + 'and no engine field for a Higgs voice.',
+    );
+  }
+  if (model.kind !== 'checkpoint') {
+    throw new Error(
+      `Drama 3 voice "${model.id}" is kind '${model.kind}'. BookForge lists a Drama 3 voice only `
+        + "as a released fine-tune Crucible serves ('checkpoint'): the zero-shot clone needs a "
+        + 'reference clip the render door cannot carry.',
+    );
+  }
+  const { clips, checkpoint } = model.voice ?? {};
+  const staged = Object.values(checkpoint ?? {}).filter((p) => (p || '').trim());
+  if ((clips?.length ?? 0) > 0 || staged.length > 0 || model.source !== undefined || model.backends !== undefined) {
+    throw new Error(
+      `Drama 3 voice "${model.id}" carries `
+        + [(clips?.length ?? 0) > 0 && 'reference clips', staged.length > 0 && 'a checkpoint location',
+          model.source !== undefined && 'a download source', model.backends !== undefined && 'backend caps']
+          .filter(Boolean).join(', ')
+        + '. A Drama 3 voice lives on a Crucible only: its weights, band, pace and sampling are that '
+        + "server's GET /v1/voices row. Keep the row to id, label, kind, engine and its notes.",
+    );
+  }
+  return true;
+}
+
 export function higgsVoiceCapsForModel(
   model: HiggsModel,
   arm: HiggsCheckpointArm = thisMachineArm(),
 ): HiggsBackendCaps {
+  // A Drama 3 voice has no local numbers at all; its sampling is applied by the server.
+  if (isCrucibleOnlyVoice(model)) return {};
   const served = model.backends?.[BACKEND_FOR_ARM[arm]];
   if (!served) return {};
   const caps: HiggsBackendCaps = {};
@@ -1603,7 +1671,7 @@ export function higgsPrepBudget(model: HiggsModel, band: CrucibleStatedBand): Hi
  * same for both engines.
  */
 export function higgsNarrationVoices(userDataDir: string): {
-  value: string; label: string; unavailable?: string;
+  value: string; label: string; engine: 'higgs' | 'drama3'; unavailable?: string;
 }[] {
   // Every kind, since 2026-09-06 (see SELECTABLE_VOICE_KINDS for the ruling
   // and the one it superseded). A clips voice's LABEL says "Zero-shot", and the
@@ -1628,7 +1696,8 @@ export function higgsNarrationVoices(userDataDir: string): {
       // "it exists and this MACHINE cannot render it", which since 2026-09-05
       // is most often "the merged directory is staged on the other arm".
       const reason = higgsVoiceUnavailableReason(m, userDataDir);
-      if (!reason) return { value: m.id, label: m.label };
+      const engine = voiceEngineOf(m);
+      if (!reason) return { value: m.id, label: m.label, engine };
       // The picker renders this as a DISABLED option with the reason as its
       // tooltip. It used to be label-only, which meant the one voice the catalog
       // ships pending was fully selectable and the run died later at
@@ -1636,7 +1705,7 @@ export function higgsNarrationVoices(userDataDir: string): {
       // preflight ("turn a doomed run into a sentence someone can read while the
       // dialog is still open").
       const suffix = m._pendingNote ? 'not installed yet' : 'not on this machine';
-      return { value: m.id, label: `${m.label} — ${suffix}`, unavailable: reason };
+      return { value: m.id, label: `${m.label} — ${suffix}`, engine, unavailable: reason };
     });
 }
 

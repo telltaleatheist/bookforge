@@ -90,6 +90,7 @@ import {
 } from './stream-stall';
 import { reconcileStreamEnding, type CrucibleStreamEnding } from './in-flight-sweep';
 import { renderSessionDirOf } from '../narrator-paths';
+import { listHiggsModels, voiceEngineOf } from '../higgs-models';
 import {
   CrucibleRenderNotDone, downloadRenderArtifacts, type RenderArtifactsOutcome,
 } from './render-artifacts';
@@ -251,13 +252,12 @@ export class CrucibleRenderRefused extends Error {
  */
 export function crucibleVoiceFor(ttsEngine: string | undefined, voiceId: string | undefined): string {
   const engine = (ttsEngine ?? '').trim().toLowerCase();
-  if (engine !== 'higgs') {
+  if (engine !== 'higgs' && engine !== 'drama3') {
     throw new CrucibleRenderRefused(
       'crucible_engine_unsupported',
       `a Crucible render was asked for with ttsEngine ${JSON.stringify(ttsEngine ?? null)}. `
-      + 'Every voice a Crucible serves declares narrator_engine "higgs-v3" (crucible/voices/*.toml); '
-      + 'the Orpheus arm exists only in a locally spawned narrator. Render this book '
-      + 'locally, or select a Higgs voice.',
+      + 'A Crucible serves Higgs (narrator_engine "higgs-v3") and Fish Audio Drama 3 ("drama3") '
+      + 'voices; Orpheus is retired. Select a Higgs or Drama 3 voice.',
     );
   }
   const id = (voiceId ?? '').trim();
@@ -276,6 +276,20 @@ export function crucibleVoiceFor(ttsEngine: string | undefined, voiceId: string 
       + 'points at a checkpoint directory under test. Those weights live on this machine; a Crucible '
       + 'serves published artifacts at a pinned revision and has no way to be handed a local '
       + 'directory. Render the override locally, or publish the merge and give it a manifest.',
+    );
+  }
+  /*
+   * THE VOICE'S ENGINE AND THE JOB'S MUST AGREE. Since 2026-12-08 the catalog
+   * holds two engines' voices, and a job is one engine's run: its session
+   * records that engine, prep packs and assembly fades by it. A Higgs job naming
+   * a Drama 3 voice (or the reverse) is a misconfigured job, refused by name.
+   */
+  const row = listHiggsModels().find((m) => m.id === id);
+  if (row !== undefined && voiceEngineOf(row) !== engine) {
+    throw new CrucibleRenderRefused(
+      'crucible_voice_engine_mismatch',
+      `BookForge voice "${id}" renders on ${voiceEngineOf(row)}, but this job's engine is ${engine}. `
+      + 'Pick the voice under its own engine in the narration dialog.',
     );
   }
   const mapped = CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE[id];

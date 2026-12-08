@@ -44,6 +44,7 @@
 import {
   listHiggsModels,
   higgsVoiceUnavailableReason,
+  voiceEngineOf,
   PICKER_HIDDEN_VOICE_KINDS,
   SELECTABLE_VOICE_KINDS,
 } from '../higgs-models';
@@ -181,6 +182,15 @@ function reKeyToCatalog(placements: readonly VoicePlacement[]): VoicePlacement[]
   });
 }
 
+/** The engine of a picker row, which is always a catalog voice by now (`reKeyToCatalog`, `placeCarriedVoices`). */
+function catalogEngine(engineOf: ReadonlyMap<string, 'higgs' | 'drama3'>, id: string): 'higgs' | 'drama3' {
+  const engine = engineOf.get(id);
+  if (engine === undefined) {
+    throw new Error(`picker voice "${id}" is not a catalog voice, so its engine is unknown; reKeyToCatalog and placeCarriedVoices only pass catalog ids.`);
+  }
+  return engine;
+}
+
 /** Why a voice cannot be chosen — the servers' own words, or none. */
 function unavailableSentence(placement: VoicePlacement, inventory: VoiceInventory): string | null {
   if (placement.servedBy.length > 0) return null;
@@ -223,6 +233,8 @@ export async function narrationVoicePicker(userDataDir: string): Promise<VoicePi
     ...zeroShot,
   ];
 
+  // Each row's engine is its catalog row's; the zero-shot clones are Higgs rows too.
+  const engineOf = new Map(listHiggsModels().map((m) => [m.id, voiceEngineOf(m)]));
   const sections: VoicePickerSection[] = grouped.map(
     (section: VoiceSection) => ({
       label: section.label,
@@ -237,6 +249,7 @@ export async function narrationVoicePicker(userDataDir: string): Promise<VoicePi
       voices: section.voices.map((placement) => ({
         value: placement.id,
         label: placement.display,
+        engine: catalogEngine(engineOf, placement.id),
         servers: [...placement.servedBy],
         unavailable: unavailableSentence(placement, inventory),
         // Outside the list the heading is gone, and "Mistborn" alone is the fine-tune.
@@ -267,11 +280,18 @@ export async function narrationVoicePicker(userDataDir: string): Promise<VoicePi
    * reads the ONE table both directions, so `higgs-v3` cannot come to mean two
    * things in two files.
    */
+  /*
+   * AND ONLY AN ENGINE THIS CATALOG HAS A VOICE FOR. A Mac serves Drama 3's
+   * zero-shot row before any released Drama 3 voice is in the catalog (Owen,
+   * 2026-12-08: only "the official models we put in crucible"), and a strip
+   * button that opens an empty list offers nothing.
+   */
+  const cataloguedEngines = new Set(listHiggsModels().map((m) => voiceEngineOf(m)));
   const engines = [...new Set(
     narratorEnginesServed(inventory)
       .map((id) => bookforgeEngineForNarrator(id))
       .filter((id): id is NonNullable<typeof id> => id !== null),
-  )];
+  )].filter((id) => id === 'orpheus' || cataloguedEngines.has(id));
 
   return { sections, engines, missing, complete: inventory.complete, askedAt: new Date().toISOString() };
 }

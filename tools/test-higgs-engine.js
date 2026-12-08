@@ -148,13 +148,14 @@ const caps = require(path.join(REPO, 'dist', 'shared', 'tts', 'engine-caps.js'))
 
 console.log('engine ids');
 
-check('higgs is the runnable set — the whole of it', () => {
+check('higgs and drama3 are the runnable set — the whole of it', () => {
   // Was `['orpheus', 'higgs']` until 2026-09-14. Owen ruled Orpheus deprecated on
   // that date ("higgs is the frontier") and this is the line the ruling had to
   // reach: `SELECTABLE_ORDER` IS the narration picker, so for as long as it said
   // `orpheus` first, the narrate modal went on offering Orpheus ahead of Higgs
   // whatever the docs said.
-  assert.deepStrictEqual([...caps.narrationEngineOrder()], ['higgs']);
+  // Fish Audio Drama 3 joined on 2026-12-08, beside Higgs.
+  assert.deepStrictEqual([...caps.narrationEngineOrder()], ['higgs', 'drama3']);
 });
 
 check('every runnable engine has retired === null', () => {

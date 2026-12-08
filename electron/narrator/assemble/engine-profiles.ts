@@ -45,6 +45,9 @@ export interface SessionEdges {
 export const ENGINE_PROFILES: Readonly<Record<string, EngineProfile>> = {
   orpheus: { id: 'orpheus', coverage: coverage(false) },
   'higgs-v3': { id: 'higgs-v3', coverage: coverage(true) },
+  // Fish Audio Drama 3 (2026-12-08). Every drama3 session records its edges from
+  // Crucible (crucible/session-edges.ts), so it has no PRE_FLIP_EDGES row.
+  drama3: { id: 'drama3', coverage: coverage(true) },
 };
 
 /**
