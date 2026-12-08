@@ -443,7 +443,8 @@ check('a checkpoint NOTE describes the directory its row actually points at', ()
   //   1. it must NAME the directory the row points at;
   //   2. a row with no cap may not claim a certificate — that sentence belongs
   //      only to a row that carries the measured number.
-  for (const m of higgs.listHiggsModels().filter((v) => v.kind === 'checkpoint')) {
+  // Higgs rows only: a Drama 3 row names no directory (refuseMalformedEngine keeps it that way).
+  for (const m of higgs.listHiggsModels().filter((v) => v.kind === 'checkpoint' && v.engine === undefined)) {
     const note = m._checkpointDirNote;
     assert.ok(note, `${m.id}: a checkpoint voice off the staging convention needs a note`);
     // EVERY STAGED PATH, not just the first. A second arm is a second directory
@@ -494,6 +495,11 @@ check('NO fine-tune states its cap, band, target or pace here — the server tha
   assert.ok(fineTunes.length > 0, 'no fine-tune in the catalog to check');
   for (const m of fineTunes) {
     assert.strictEqual(m.pace, undefined, `${m.id}: a pace in the catalog`);
+    if (m.engine === 'drama3') {
+      // A Drama 3 row has no backend blocks at all; the loader refuses one.
+      assert.strictEqual(m.backends, undefined, `${m.id}: backend caps on a Drama 3 row`);
+      continue;
+    }
     for (const [backend, caps] of Object.entries(m.backends)) {
       for (const f of ['maxChars', 'maxCharsSource', 'safeMinChars', 'safeMaxChars', 'targetChars']) {
         assert.strictEqual(caps[f], undefined, `${m.id}/${backend}: ${f} in the catalog`);
@@ -549,6 +555,8 @@ check('ONE engine-level sampling - 0.8 / 0.95 / 50 - reaches EVERY Higgs voice o
   // repetitionPenalty (a SERVED-ARM lever mlx-audio cannot honour), it restates
   // every engine value unchanged, and it says why.
   for (const m of higgs.listHiggsModels()) {
+    // Higgs sampling only. A Drama 3 voice's sampling is its Crucible row's, and BookForge sends none.
+    if (m.engine === 'drama3') continue;
     for (const arm of ['wsl', 'darwin']) {
       const block = m.backends[arm === 'wsl' ? 'served' : 'mlx'];
       if (!block) continue;
