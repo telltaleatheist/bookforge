@@ -118,8 +118,24 @@ check('chunkDocument packs toward the target when prep hands it one, and by the 
   const aimed = packer.chunkDocument(0, html, 'd.xhtml', { ...base, targetChars: 550 });
   const banded = packer.chunkDocument(0, html, 'd.xhtml', base);
   const middle = (chunks) => chunks.slice(0, -1).map(spokenLength);
-  for (const n of middle(aimed)) assert.ok(Math.abs(n - 550) <= 120, `target policy made a ${n}-char chunk`);
-  assert.notDeepStrictEqual(aimed, banded, 'the target changed nothing');
+  for (const n of middle(aimed.texts)) assert.ok(Math.abs(n - 550) <= 120, `target policy made a ${n}-char chunk`);
+  assert.notDeepStrictEqual(aimed.texts, banded.texts, 'the target changed nothing');
+  assert.strictEqual(aimed.paragraphStarts.length, aimed.texts.length, 'paragraph starts are not index-aligned with the texts');
+});
+
+check('a chunk is marked paragraphStart exactly when its text begins a paragraph (BF-14, for Crucible lanes)', () => {
+  at = 0;
+  // Three paragraphs of four 110-char sentences each, aimed at 250: every paragraph is cut mid-way.
+  const paras = Array.from({ length: 3 }, (_, p) => Array.from({ length: 4 }, (_, n) => `P${p}s${n} ${sentence(105)}`).join(' '));
+  const report = packer.packTowardTarget(paras.map((t) => block(t)), 250, 1000);
+  const opensParagraph = (c) => /^\[break\](\[heading\])?P\ds0 /.test(c.text);
+  assert.ok(report.chunks.some((c) => !c.paragraphStart), 'no chunk fell mid-paragraph, so the test proves nothing');
+  for (const c of report.chunks) {
+    assert.strictEqual(c.paragraphStart, opensParagraph(c), `paragraphStart=${c.paragraphStart} on ${c.text.slice(0, 20)}`);
+  }
+  at = 0;
+  const headed = packer.packTowardTarget([block('Chapter Two', 'heading'), block(sentence(100))], 550, 1000);
+  assert.ok(headed.chunks[0].paragraphStart, 'a chunk opening with a heading is a paragraph start');
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

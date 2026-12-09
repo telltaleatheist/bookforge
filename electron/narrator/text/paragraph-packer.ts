@@ -51,6 +51,12 @@ export interface Chunk {
   readonly blocks: readonly number[];
   readonly sentenceSplit: boolean;
   readonly droppedJoinTokens: number;
+  /**
+   * The chunk's text begins a paragraph (a block: a paragraph, a heading, an item or a table row), not the
+   * middle of one. Crucible's lanes (CRU-66) start a stretch of a chapter with no previous chunk to hear, so
+   * they cut a chapter only where this is true (BF-14).
+   */
+  readonly paragraphStart: boolean;
 }
 
 export interface PackReport {
@@ -321,13 +327,13 @@ function emitBounded(
   const dropped = options.droppedJoinTokens ?? 0;
   if (!text) return;
   if (prefix.length + pyLen(spoken(text)) <= cap) {
-    report.chunks.push({ text: `${prefix}${text}`, kind, blocks, sentenceSplit: false, droppedJoinTokens: dropped });
+    report.chunks.push({ text: `${prefix}${text}`, kind, blocks, sentenceSplit: false, droppedJoinTokens: dropped, paragraphStart: true });
     return;
   }
   if (!splitOverCap) {
     report.overCapChunks += 1;
     log(`pack_paragraphs: a chunk is ${pyLen(spoken(text))} chars against a ${cap}-char cap and is kept WHOLE - the caller packs one chunk per source row, so the row is the chunk that was asked for; the engine's truncation guard answers for it at render time.`);
-    report.chunks.push({ text: `${prefix}${text}`, kind, blocks, sentenceSplit: false, droppedJoinTokens: dropped });
+    report.chunks.push({ text: `${prefix}${text}`, kind, blocks, sentenceSplit: false, droppedJoinTokens: dropped, paragraphStart: true });
     return;
   }
   cutToFit(text, prefix, cap, report, log).forEach((part, n) => {
@@ -344,6 +350,7 @@ function emitBounded(
       blocks,
       sentenceSplit: true,
       droppedJoinTokens: n === 0 ? dropped : 0,
+      paragraphStart: n === 0,
     });
   });
 }
@@ -527,6 +534,7 @@ export function packTowardTarget(
       kind: group.every((u) => u.heading) ? 'heading' : 'prose',
       blocks: indices,
       sentenceSplit: !(group[0].first && group[group.length - 1].last),
+      paragraphStart: group[0].first,
       droppedJoinTokens: dropped,
     });
   };
@@ -771,8 +779,20 @@ export interface ChunkerOptions {
   readonly log: Log;
 }
 
-/** `make_chapter_chunker`'s callable: the document's chunks, or `[]` to skip it. */
-export function chunkDocument(idx: number, html: string, docName: string, options: ChunkerOptions): string[] {
+/** A document's chunk texts, and for each whether it begins a paragraph (`Chunk.paragraphStart`). */
+export interface DocumentChunks {
+  readonly texts: string[];
+  readonly paragraphStarts: boolean[];
+}
+
+const NO_CHUNKS = (): DocumentChunks => ({ texts: [], paragraphStarts: [] });
+const documentChunks = (chunks: readonly Chunk[]): DocumentChunks => ({
+  texts: chunks.map((chunk) => chunk.text),
+  paragraphStarts: chunks.map((chunk) => chunk.paragraphStart),
+});
+
+/** `make_chapter_chunker`'s callable: the document's chunks, or none to skip it. */
+export function chunkDocument(idx: number, html: string, docName: string, options: ChunkerOptions): DocumentChunks {
   const { log, sourceKind, cap, floorChars } = options;
   const onePerRow = options.sentencePerParagraph;
   log(`----------\nParsing doc ${idx} (paragraph policy${onePerRow ? ', one chunk per row' : ''})`);
@@ -780,7 +800,7 @@ export function chunkDocument(idx: number, html: string, docName: string, option
   const body = soup.find('body') ?? soup;
   if (!body.getText({ strip: true })) {
     log('No body found. Skip to next doc...');
-    return [];
+    return NO_CHUNKS();
   }
   let epubType = (body.get('epub:type') ?? '').toLowerCase();
   if (!epubType) {
@@ -789,13 +809,13 @@ export function chunkDocument(idx: number, html: string, docName: string, option
   }
   if (EXCLUDED_EPUB_TYPES.some((part) => epubType.includes(part))) {
     log('No body part. Skip to next doc...');
-    return [];
+    return NO_CHUNKS();
   }
 
   let blocks = extractBlocks(soup, docName, sourceKind, log);
   if (blocks.length === 0) {
     log('No blocks in this document. Skip to next doc...');
-    return [];
+    return NO_CHUNKS();
   }
   const shaped = blocks.filter((b) => b.kind === TABLE).length;
   if (shaped) log(`[tables] ${shaped} table row block(s) in this document`);
@@ -815,7 +835,7 @@ export function chunkDocument(idx: number, html: string, docName: string, option
   if (target !== undefined && !onePerRow) {
     const aimed = packTowardTarget(blocks, target, cap, { walls: options.walls, log });
     log(`[target policy] ${blocks.length} block(s) -> ${aimed.chunks.length} chunk(s) aimed at ${target} chars (cap ${cap}); ${aimed.merges} merge(s), ${aimed.paragraphsSentenceSplit} paragraph(s) cut at a sentence`);
-    return aimed.chunks.map((chunk) => chunk.text);
+    return documentChunks(aimed.chunks);
   }
   const report = packParagraphs(blocks, cap, {
     floorChars: onePerRow ? 0 : floorChars,
@@ -828,5 +848,5 @@ export function chunkDocument(idx: number, html: string, docName: string, option
   } else {
     log(`[paragraph policy] ${blocks.length} block(s) -> ${report.chunks.length} chunk(s); ${report.merges} merge(s), ${report.droppedJoinTokens} join token(s) dropped, ${report.paragraphsSentenceSplit} paragraph(s) sentence-split`);
   }
-  return report.chunks.map((chunk) => chunk.text);
+  return documentChunks(report.chunks);
 }

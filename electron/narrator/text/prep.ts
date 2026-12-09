@@ -135,6 +135,8 @@ async function writeGapsFile(sentencesDir: string, engine: string, chapters: rea
 
 interface Chapters {
   readonly chapters: string[][];
+  /** Index-aligned with `chapters`: whether each chunk begins a paragraph (BF-14). */
+  readonly paragraphStarts: boolean[][];
   readonly titles: string[];
   readonly titlesByDoc: Map<string, string>;
   readonly docs: string[];
@@ -230,16 +232,18 @@ async function getChapters(
     checkTitleReadable(book);
     const titlesByDoc = mapTitles(docs, byHref, log);
     const chapters: string[][] = [];
+    const paragraphStarts: boolean[][] = [];
     const chapterDocs: string[] = [];
     for (const [index, doc] of docs.entries()) {
       const html = UTF8.decode(await doc.bodyContent());
       const chunks = chunkDocument(index, html, doc.fileName, chunkOptions);
-      if (chunks.length > 0) {
-        chapters.push(chunks);
+      if (chunks.texts.length > 0) {
+        chapters.push(chunks.texts);
+        paragraphStarts.push(chunks.paragraphStarts);
         chapterDocs.push(doc.fileName);
       }
     }
-    const result: Chapters = { chapters, titles, titlesByDoc, docs: chapterDocs };
+    const result: Chapters = { chapters, paragraphStarts, titles, titlesByDoc, docs: chapterDocs };
     await saveProvenance(processDir, result, log);
     if (chapters.length === 0) {
       log('No chapters found! possible reason: file corrupted or need to convert images to text with OCR');
@@ -407,6 +411,10 @@ export async function prepSession(
       chapter_titles_by_doc: walked.titlesByDoc,
       bookforge_metadata: options.bookforgeMetadata ?? {},
       bookforge_chunking: chunking,
+      // Drama 3 only (the target policy): which chunks begin a paragraph, index-aligned with chapter_sentences.
+      // Crucible's lanes (CRU-66) start a stretch of a chapter only at one (BF-14). A correction rewrites a
+      // chunk's text in place and never its count, so the two stay aligned.
+      ...(options.targetChars !== undefined && !onePerRow ? { chapter_paragraph_starts: walked.paragraphStarts } : {}),
     };
 
     // Before the state, so a session is never left promising an engine whose gap file failed to appear.

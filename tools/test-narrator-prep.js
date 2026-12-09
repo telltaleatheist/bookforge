@@ -262,6 +262,30 @@ function buildZip(entries) {
       assert.ok(fs.statSync(written).size > 0, 'cover written');
     });
 
+    await check('a Drama 3 (target) prep saves which chunks begin a paragraph, aligned with chapter_sentences; Higgs does not (BF-14)', async () => {
+      const fx = cases.books.find((b) => !b.expect.refused && !b.rows);
+      const prep = async (name, extra) => {
+        const root = path.join(scratch, name);
+        fs.mkdirSync(root, { recursive: true });
+        const epub = path.join(root, `${fx.name}.epub`);
+        fs.writeFileSync(epub, Buffer.from(fx.epub, 'base64'));
+        return (await prepSession(epub, path.join(root, 'session'), {
+          session: 'fixed-session', ttsEngine: 'higgs-v3', higgsVoice: 'voice-x', language: 'eng',
+          maxChars: fx.cap, floorChars: fx.floor, sentencePerParagraph: false, skipHeadings: fx.skip, ...extra,
+        }, new FromLxml(fx), writeCover, () => {})).state;
+      };
+      const aimed = await prep('bf14-target', { targetChars: fx.cap });
+      const starts = aimed.chapter_paragraph_starts;
+      assert.ok(Array.isArray(starts), 'a target prep wrote no chapter_paragraph_starts');
+      assert.deepStrictEqual(starts.map((c) => c.length), aimed.chapter_sentences.map((c) => c.length), 'not index-aligned');
+      for (const chapter of starts) {
+        assert.strictEqual(chapter[0], true, 'a chapter\'s first chunk always begins a paragraph');
+        for (const flag of chapter) assert.strictEqual(typeof flag, 'boolean');
+      }
+      const banded = await prep('bf14-band', {});
+      assert.ok(!('chapter_paragraph_starts' in banded), 'a Higgs prep wrote chapter_paragraph_starts');
+    });
+
     await check('an Orpheus prep refuses by name', async () => {
       await assert.rejects(prepSession('x.epub', 'y', { ttsEngine: 'orpheus', maxChars: 1, floorChars: 1 }, new FromLxml({}), writeCover, () => {}),
         /narrator preps for \['higgs-v3'\], not 'orpheus'/);
