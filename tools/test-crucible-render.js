@@ -1397,7 +1397,7 @@ async function drama3Checks() {
     assert.strictEqual(body.model, 'deathstalker-drama3');
     assert.deepStrictEqual(body.params.chunks, chaptered, 'the chapters did not reach the server');
     // Crucible makes history off unless the job turns it on (Owen, 2026-12-09), so BookForge must state it.
-    assert.strictEqual(body.params.history, 'previous', 'a Drama 3 render left history unstated, so it would render plain');
+    assert.strictEqual(body.params.history, 'anchor+previous', 'a Drama 3 render left history unstated, so it would render plain');
     assert.ok(!('previous' in body.params), 'a fresh render carries no resume seeds');
     // Unguarded (Owen, 2026-12-08: "lets disable it for drama for now"): one render per chunk, no band.
     assert.strictEqual(body.params.retake, false, 'a Drama 3 render asked for the retake checks');

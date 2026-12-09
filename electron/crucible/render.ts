@@ -179,14 +179,16 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
  * `band`): no pace check, no re-roll, no split ladder. The voice's provisional pace band (borrowed from
  * Higgs's convention, not measured) is not consulted. finetuning's tests decide whether it comes back.
  *
- * `history` IS SENT, always: "previous" (each chunk hears the one before it in its chapter). Crucible
- * makes history a per-render option, off unless the job turns it on (Owen, 2026-12-09: "if they arent
- * activated, it just renders without either"), so leaving it out would render a book plain. 3.11.26
- * already takes the field, and "previous" is what the voice's default was. Every chunk must name its
- * chapter: a chunk without one would join an unnamed chapter of its own on the server, and history
- * would run across it.
+ * `history` IS SENT, always: "anchor+previous" (each chunk hears its chapter's first take and the chunk
+ * before it). Owen, 2026-12-09, after scoring Mac renders by ear: "overall better prosody. i think this
+ * is the right configuration for drama. anchor+history enabled, chunks about 300 - 500 chars each"
+ * (finetuning docs/prosody/mutineers_moon_ch8.md). Crucible makes history a per-render option, off unless
+ * the job turns it on ("if they arent activated, it just renders without either"), so leaving it out
+ * would render a book plain. The chunk size is the voice's target and ceiling on GET /v1/voices, not
+ * this module's. Every chunk must name its chapter: a chunk without one would join an unnamed chapter
+ * of its own on the server, and history would run across it.
  */
-export const DRAMA3_BOOK_HISTORY = 'previous';
+export const DRAMA3_BOOK_HISTORY = 'anchor+previous';
 
 export async function submitChapteredRender(
   client: Awaited<ReturnType<typeof crucibleClientFor>>,
