@@ -351,7 +351,8 @@ export async function runCrucibleReroll(
   // sentence is asking the engine for. Refused by name here
   // (`crucible_voice_states_no_band`) for a voice nobody has measured, before
   // any job is submitted, rather than a band invented for it.
-  const retakeBand = renderBandFor(band);
+  // EXCEPT A DRAMA 3 VOICE, which is not guarded (Owen, 2026-12-08; render.ts submitChapteredRender).
+  const retakeBand = rendersByChapter(voiceRow) ? null : renderBandFor(band);
 
   // THE LADDER, ASKED BEFORE ANYTHING IS SUBMITTED. `takes` on the row is the
   // number of rungs the voice declares, `0 .. takes - 1`; rung 0 is the boson
@@ -407,13 +408,13 @@ export async function runCrucibleReroll(
       // A DRAMA 3 RE-ROLL GIVES EACH SENTENCE A CHAPTER OF ITS OWN, so none is rendered with another's
       // audio as its history: these are scattered sentences, and the voice's history would otherwise run
       // from one to the next. The right history is the book's own previous take (BF-11, resume seeds).
-      jobId = rendersByChapter(voiceRow)
+      // `retakeBand` is null exactly for such a voice (above), which is what lets the guarded arm below take it as given.
+      jobId = retakeBand === null
         ? await submitChapteredRender(client, {
           voice,
           language: options.language.trim(),
           take: rung,
           chunks: options.chunks.map((chunk) => ({ index: chunk.index, text: chunk.text, chapter: chunk.index })),
-          band: retakeBand,
         })
         : await client.render({
           voice,

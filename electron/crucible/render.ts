@@ -174,6 +174,11 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
  * drops the field; @crucible/client 3.11.25 carries it, and adopting that needs a foundry-core
  * release that peers on ^3 (BF-11). Then this becomes `client.render({..., chunks})` again.
  *
+ * IT IS NOT GUARDED. Owen, 2026-12-08: "i dont think we've had any looping or truncation so far. lets
+ * disable it for drama for now." So a Drama 3 chunk renders once on the bare arm (`retake: false`, no
+ * `band`): no pace check, no re-roll, no split ladder. The voice's provisional pace band (borrowed from
+ * Higgs's convention, not measured) is not consulted. finetuning's tests decide whether it comes back.
+ *
  * `history` is left out, so the voice's own default applies (Owen: configured on the voice). Every
  * chunk must name its chapter: a chunk without one would join an unnamed chapter of its own on the
  * server, and history would run across it.
@@ -185,7 +190,6 @@ export async function submitChapteredRender(
     language: string;
     take: number;
     chunks: readonly BookRenderChunk[];
-    band: ReturnType<typeof renderBandFor>;
   },
 ): Promise<string> {
   const seen = new Set<number>();
@@ -215,8 +219,7 @@ export async function submitChapteredRender(
       language: job.language,
       take: job.take,
       chunks,
-      retake: true,
-      band: job.band,
+      retake: false,
     },
     inputs: {},
   });
@@ -880,18 +883,19 @@ export async function runCrucibleRender(
     // the resident voice's own `[voice.serving].max_num_seqs` — the width the
     // engine was actually started at, which is a stated number with an owner.
     // BookForge has no better number to send and will not guess one.
-    const retakeBand = renderBandFor(band);
-    log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
-      + `guarded against pace ${retakeBand.pace_chars_per_sec} ch/s `
-      + `(${retakeBand.min_chars_per_sec}-${retakeBand.max_chars_per_sec})`);
     try {
       if (rendersByChapter(row)) {
+        log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
+          + `unguarded (Drama 3 renders each chunk once), ${new Set(options.chunks.map((c) => c.chapter)).size} `
+          + 'chapter(s) tagged; the voice\'s own history mode applies');
         jobId = await submitChapteredRender(client, {
-          voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks, band: retakeBand,
+          voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks,
         });
-        log(`chapters tagged for history: ${new Set(options.chunks.map((c) => c.chapter)).size} chapter(s); `
-          + 'the voice\'s own history mode applies');
       } else {
+        const retakeBand = renderBandFor(band);
+        log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
+          + `guarded against pace ${retakeBand.pace_chars_per_sec} ch/s `
+          + `(${retakeBand.min_chars_per_sec}-${retakeBand.max_chars_per_sec})`);
         jobId = await client.render({
           voice,
           language,

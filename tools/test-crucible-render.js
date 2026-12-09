@@ -1398,8 +1398,9 @@ async function drama3Checks() {
     assert.deepStrictEqual(body.params.chunks, chaptered, 'the chapters did not reach the server');
     assert.ok(!('history' in body.params), "BookForge stated a history; the voice's own default is the rule");
     assert.ok(!('previous' in body.params), 'a fresh render carries no resume seeds');
-    assert.strictEqual(body.params.retake, true);
-    assert.ok(body.params.band && body.params.band.pace_chars_per_sec === 16.3, "the band is not the row's");
+    // Unguarded (Owen, 2026-12-08: "lets disable it for drama for now"): one render per chunk, no band.
+    assert.strictEqual(body.params.retake, false, 'a Drama 3 render asked for the retake checks');
+    assert.ok(!('band' in body.params), 'a Drama 3 render stated a pace band');
   });
 
   const fake2 = await startFakeCrucible('render', [DRAMA3_ROW()]);
@@ -1433,6 +1434,22 @@ async function drama3Checks() {
       await fake3.close();
     }
     assert.deepStrictEqual(fake3.state.submitted[0].params.chunks, CHUNKS);
+  });
+
+  await check('a Drama 3 voice with NO measured pace still renders: nothing judges it, so nothing needs one', async () => {
+    const row = DRAMA3_ROW();
+    row.pace = { ...row.pace, pace_chars_per_sec: null, max_chars_per_sec: null, min_chars_per_sec: null };
+    const fake4 = await startFakeCrucible('render', [row]);
+    const server4 = registerFake(fake4.url);
+    try {
+      await render.runCrucibleRender({
+        server: server4, renderId: 'test-drama3-unmeasured', voice: 'deathstalker-drama3', language: 'en',
+        chunks: chaptered, sentencesDir: freshSentencesDir(),
+      });
+    } finally {
+      await fake4.close();
+    }
+    assert.strictEqual(fake4.state.submitted.length, 1, 'an unmeasured Drama 3 voice was refused');
   });
 }
 
