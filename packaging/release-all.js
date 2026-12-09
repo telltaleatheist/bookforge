@@ -2,7 +2,7 @@
 /**
  * release-all.js — build and publish BookForge for Mac AND Windows, from the Mac.
  *
- *   node packaging/release-all.js [--notes notes.md] [--promote] [--mac-only | --win-only]
+ *   node packaging/release-all.js [--notes notes.md] [--promote] [--mac-only | --win-only] [--signed]
  *
  * Runs in the Mac's RELEASE checkout (/Volumes/Callisto/Projects/BookForgeRelease),
  * never in the everyday one: building for Windows swaps better-sqlite3's binary in
@@ -13,7 +13,11 @@
  * 1. The checkout must be clean and at origin/main: the version is counted from the commits,
  *    and both installers must be built from the same, pushed commit.
  * 2. npm ci.
- * 3. The signed, notarized Mac DMG (package:mac:signed).
+ * 3. The Mac DMG, UNSIGNED by default (package:mac). Owen, 2026-12-09: "lets not sign/notarize
+ *    the app right now. when im ready to fully release to the world, then we'll sign." Notarization
+ *    is most of a release's time, and the installed app updates itself without it (the updater
+ *    checks SHA256SUMS, not the signature). --signed builds the signed, notarized DMG
+ *    (package:mac:signed) for the release to the world.
  * 4. The Windows installer (package-win.js, which runs off Windows too).
  * 5. Both uploaded to v<version> on bookforge-releases as a candidate.
  * 6. With --promote, promoted, and checked the way an installed BookForge sees it.
@@ -45,9 +49,10 @@ function out(cmd) {
   return execSync(cmd, { cwd: ROOT, encoding: 'utf8' }).trim();
 }
 
-if (process.platform !== 'darwin') fail('run this on the Mac: only a Mac can sign and notarize the Mac app.');
+if (process.platform !== 'darwin') fail('run this on the Mac: only a Mac builds the Mac app.');
 const doMac = !has('--win-only');
 const doWin = !has('--mac-only');
+const signed = has('--signed');
 
 run('git fetch --quiet origin');
 const dirty = out('git status --porcelain --untracked-files=no');
@@ -64,7 +69,7 @@ run('npm ci --no-audit --no-fund');
 const version = out('node packaging/app-version.js');
 console.log(`\n[release-all] BookForge ${version} from ${out('git rev-parse --short HEAD')}`);
 
-if (doMac) run('npm run package:mac:signed');
+if (doMac) run(signed ? 'npm run package:mac:signed' : 'npm run package:mac');
 if (doWin) run('node packaging/package-win.js');
 
 const notes = valueOf('--notes') ? ` --notes "${path.resolve(valueOf('--notes'))}"` : '';

@@ -56,7 +56,14 @@ So:
 
 ## The normal release: one command on the Mac
 
-The Mac builds **both** installers: the signed, notarized DMG and the Windows Setup.
+The Mac builds **both** installers: the Mac DMG and the Windows Setup.
+
+**Releases are unsigned for now** (Owen, 2026-12-09: "lets not sign/notarize the app right now. when im ready to
+fully release to the world, then we'll sign. right now its just an app for me."). Apple's notarization wait was most
+of a release's time. An installed BookForge updates itself without it, because the updater checks each file against
+`SHA256SUMS` and never checks the signature, and a file it downloads carries no quarantine flag. A DMG downloaded
+in a browser is blocked by macOS until it is opened with right-click > Open; that is accepted. When BookForge goes
+to the world, add `--signed` and the release is signed and notarized as described under **Signing the Mac app**.
 
 1. **On the PC:** commit and `git push`.
 2. **Write release notes** (optional, Markdown). They are shown in the app's Update dialog.
@@ -73,8 +80,9 @@ The Mac builds **both** installers: the signed, notarized DMG and the Windows Se
    ssh mac 'cd /Volumes/Callisto/Projects/BookForgeRelease && bash -lc "node packaging/release-all.js --notes ~/notes.md"'
    ```
 
-   It fast-forwards to `origin/main` and runs `npm ci`. Then it builds the Mac DMG (signing and notarization take about
-   10-15 minutes) and the Windows Setup (about 2 minutes), and uploads both to `v<version>` as a candidate.
+   It fast-forwards to `origin/main` and runs `npm ci`. Then it builds the Mac DMG and the Windows Setup, and uploads
+   both to `v<version>` as a candidate. With `--signed`, the Mac build also signs and notarizes, which adds Apple's
+   wait (2-3 minutes usually, sometimes 10 or more).
 4. **Try the candidate.** Install it from the release page, or keep it for the update test below.
 5. **Promote it:**
 
@@ -88,6 +96,7 @@ The Mac builds **both** installers: the signed, notarized DMG and the Windows Se
    against `SHA256SUMS`.
 
 `release-all.js --promote` does steps 3 and 5 in one go. `--mac-only` and `--win-only` build only one platform.
+`--signed` signs and notarizes the Mac app.
 
 ### Why a separate release checkout
 
@@ -118,6 +127,8 @@ The Mac DMG must come from the Mac, because only a Mac can sign and notarize it:
 same commit. Then promote as above.
 
 ## Signing the Mac app
+
+Only `release-all.js --signed` (or `npm run package:mac:signed`) signs; normal releases are unsigned (above).
 
 A DMG for download must be **signed** with the Developer ID Application certificate (team N7V7AT6CZ9) and
 **notarized** by Apple. Without that, macOS blocks it when opened from a browser download. `npm run package:mac:signed`
