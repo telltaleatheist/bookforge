@@ -147,6 +147,9 @@ function startFake(behaviour) {
     if (route === '/v1/voices' && req.method === 'GET') {
       state.voicesAsked = (state.voicesAsked || 0) + 1;
       if (behaviour === 'no-voice') send(res, 200, [voiceRow('owen')]);
+      else if (behaviour === 'drama3') {
+        send(res, 200, [{ ...voiceRow('deathstalker-drama3', rungs), narrator_engine: 'drama3', sample_rate: 44100, max_chars: 1000 }]);
+      }
       else if (behaviour === 'unmeasured') {
         send(res, 200, [voiceRow('mistborn', rungs, UNMEASURED_PACE)]);
       } else send(res, 200, [voiceRow('mistborn', rungs), voiceRow('deathstalker', rungs)]);
@@ -618,9 +621,37 @@ async function venueDoor() {
   }
 }
 
+/**
+ * A Drama 3 re-roll gives each sentence a chapter of its own (CRU-62). The sentences a person corrects
+ * are scattered across the book, so with the voice's history on, one chapter would render each with an
+ * unrelated sentence's audio as its history.
+ */
+async function drama3Reroll() {
+  const fake = await startFake('drama3');
+  const server = registerFake(fake.url);
+  try {
+    await reroll.runCrucibleReroll({
+      server, renderId: 'sess-d3', ttsEngine: 'drama3', voiceId: 'deathstalker-drama3',
+      language: 'en', chunks: CHUNKS, targetDir: freshScratch(), takes: 2,
+    });
+  } finally {
+    await fake.close();
+  }
+  await check("a Drama 3 re-roll puts each sentence in a chapter of its own, at the candidate's rung", () => {
+    assert.strictEqual(fake.state.submitted.length, 2);
+    fake.state.submitted.forEach((body, k) => {
+      assert.strictEqual(body.model, 'deathstalker-drama3');
+      assert.strictEqual(body.params.take, k + 1);
+      assert.deepStrictEqual(body.params.chunks.map((c) => c.chapter), body.params.chunks.map((c) => c.index));
+      assert.strictEqual(body.params.retake, true);
+    });
+  });
+}
+
 (async () => {
   await theRefusalThatMatters();
   await happyPath();
+  await drama3Reroll();
   await ladderTooShort();
   await refusals();
   await venueDoor();

@@ -1362,10 +1362,85 @@ async function restartedServerChecks() {
   });
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Drama 3: every chunk names its chapter (CRU-62), and the voice's history applies
+// ─────────────────────────────────────────────────────────────────────────────
+
+const DRAMA3_ROW = () => voiceRow('deathstalker-drama3', {
+  narrator_engine: 'drama3',
+  sample_rate: 44100,
+  max_chars: 1000,
+  pace: {
+    pace_chars_per_sec: 16.3, max_chars_per_sec: 21.19, min_chars_per_sec: 12.54,
+    target_chars: 550, safe_min_chars: null, safe_max_chars: null,
+  },
+});
+
+async function drama3Checks() {
+  const chaptered = CHUNKS.map((c, n) => ({ ...c, chapter: n < 2 ? 0 : 1 }));
+  const fake = await startFakeCrucible('render', [DRAMA3_ROW()]);
+  const server = registerFake(fake.url);
+  try {
+    await render.runCrucibleRender({
+      server, renderId: 'test-drama3', voice: 'deathstalker-drama3', language: 'en',
+      chunks: chaptered, sentencesDir: freshSentencesDir(),
+    });
+  } finally {
+    await fake.close();
+  }
+
+  await check('a Drama 3 render sends each chunk WITH its chapter, and leaves history to the voice', () => {
+    assert.strictEqual(fake.state.submitted.length, 1);
+    const body = fake.state.submitted[0];
+    assert.strictEqual(body.type, 'tts');
+    assert.strictEqual(body.model, 'deathstalker-drama3');
+    assert.deepStrictEqual(body.params.chunks, chaptered, 'the chapters did not reach the server');
+    assert.ok(!('history' in body.params), "BookForge stated a history; the voice's own default is the rule");
+    assert.ok(!('previous' in body.params), 'a fresh render carries no resume seeds');
+    assert.strictEqual(body.params.retake, true);
+    assert.ok(body.params.band && body.params.band.pace_chars_per_sec === 16.3, "the band is not the row's");
+  });
+
+  const fake2 = await startFakeCrucible('render', [DRAMA3_ROW()]);
+  const server2 = registerFake(fake2.url);
+  let thrown = null;
+  try {
+    await render.runCrucibleRender({
+      server: server2, renderId: 'test-drama3-nochapter', voice: 'deathstalker-drama3', language: 'en',
+      chunks: CHUNKS, sentencesDir: freshSentencesDir(),
+    });
+  } catch (err) {
+    thrown = err;
+  } finally {
+    await fake2.close();
+  }
+  await check('a Drama 3 chunk with no chapter is refused before anything is submitted', () => {
+    assert.ok(thrown, 'a chapterless Drama 3 render was submitted');
+    assert.strictEqual(thrown.code, 'crucible_chunk_without_chapter');
+    assert.strictEqual(fake2.state.submitted.length, 0);
+  });
+
+  await check('a Higgs render still sends {index, text} only, whatever the caller carried', async () => {
+    const fake3 = await startFakeCrucible('render');
+    const server3 = registerFake(fake3.url);
+    try {
+      await render.runCrucibleRender({
+        server: server3, renderId: 'test-higgs-chapter', voice: 'mistborn', language: 'en',
+        chunks: chaptered, sentencesDir: freshSentencesDir(),
+      });
+    } finally {
+      await fake3.close();
+    }
+    assert.deepStrictEqual(fake3.state.submitted[0].params.chunks, CHUNKS);
+  });
+}
+
 (async () => {
   await voiceMapChecks();
   await bridgeSeamChecks();
   await happyPathChecks();
+  await drama3Checks();
   await busyChecks();
   await leasedChecks();
   await cancelChecks();

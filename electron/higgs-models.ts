@@ -1600,6 +1600,11 @@ export interface HiggsPrepBudget {
   floorChars: number;
   /** The packing cap: no group crosses it. */
   capChars: number;
+  /**
+   * Present for a Drama 3 voice: prep packs TOWARD this many characters, in sentences, and the floor
+   * is not used (`packTowardTarget`). It is the server's `target_chars`.
+   */
+  targetChars?: number;
 }
 
 /**
@@ -1626,6 +1631,21 @@ export interface HiggsPrepBudget {
  * is a move, not a redesign.
  */
 export function higgsPrepBudget(model: HiggsModel, band: CrucibleStatedBand): HiggsPrepBudget {
+  // DRAMA 3 IS NOT PACKED BY HIGGS'S RULES (Owen, 2026-12-08: "these are totally different engines").
+  // Its server states a target (decision #585: about 500-600 a chunk, cut at sentence ends) and a cap,
+  // and prep aims at the one without crossing the other. A Drama 3 row with no target is refused by
+  // name: there is no Higgs band to fall back to, and none is invented.
+  if (voiceEngineOf(model) === 'drama3') {
+    const target = band.targetChars;
+    if (!target) {
+      throw new Error(
+        `Drama 3 voice "${model.id}": crucible "${band.server}" states no target_chars for voice `
+        + `"${band.voice}" on GET /v1/voices, and a Drama 3 book is packed toward that target. `
+        + "State it in the voice's manifest on that server.",
+      );
+    }
+    return { floorChars: 0, capChars: band.ceilingChars, targetChars: Math.min(target, band.ceilingChars) };
+  }
   const floor = band.floorChars;
   const ceiling = band.ceilingChars;
   let floorChars: number;

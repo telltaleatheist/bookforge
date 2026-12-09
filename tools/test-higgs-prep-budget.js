@@ -126,6 +126,25 @@ check('a stated floor at or above the ceiling is refused as not a band', () => {
   }
 });
 
+console.log('1b. Drama 3 packs toward its target (Owen, decision #585; "these are totally different engines")');
+
+check('a Drama 3 voice packs TOWARD the venue\'s target, capped at its ceiling, and no floor', () => {
+  // deathstalker-drama3 on the Mac, 2026-12-08: max_chars 1000, target_chars 550, no safe band.
+  assert.deepStrictEqual(higgs.higgsPrepBudget(model('deathstalker-drama3'), band({ ceilingChars: 1000, targetChars: 550 })),
+    { floorChars: 0, capChars: 1000, targetChars: 550 });
+});
+
+check('a Drama 3 voice ignores a stated band: the Higgs floor-and-cap rule is not its rule', () => {
+  assert.deepStrictEqual(
+    higgs.higgsPrepBudget(model('deathstalker-drama3'), band({ floorChars: 300, ceilingChars: 1000, targetChars: 550 })),
+    { floorChars: 0, capChars: 1000, targetChars: 550 });
+});
+
+check('a Drama 3 voice whose server states no target is refused by name, never packed by a Higgs rule', () => {
+  assert.throws(() => higgs.higgsPrepBudget(model('deathstalker-drama3'), band({ floorChars: 300, ceilingChars: 1000 })),
+    (e) => /Drama 3 voice "deathstalker-drama3"/.test(e.message) && /target_chars/.test(e.message));
+});
+
 console.log('2. the placeholder has one value');
 
 // "HIGGS_PREP_PLACEHOLDER_CHARS equals narrator v3_served.MAX_CHARS" LEFT IN STEP 8 (2026-11-05) with
@@ -140,6 +159,7 @@ check('the prep door packs to higgsPrepBudget of the VENUE\'s band, and states t
   assert.ok(at >= 0 && body.length > 0, 'prepareSession not found');
   assert.ok(/const budget = higgsPrepBudget\(higgsModel, packed\.band\)/.test(body), 'prepareSession no longer reads the venue band');
   assert.ok(/maxChars: budget\.capChars/.test(body) && /floorChars: budget\.floorChars/.test(body), 'the band does not reach the door');
+  assert.ok(/targetChars: budget\.targetChars/.test(body), 'a Drama 3 target does not reach the door, so prep would pack it between a floor it does not have');
   // The Python read this from NARRATOR_SENTENCE_GAP on its own spawn. A worker thread has no spawn, so the door must state it.
   assert.ok(/sentenceGap: higgsModel\.chunkGap\.injectS/.test(body), 'the voice\'s join gap does not reach the door, so gaps.json would take the default');
 });

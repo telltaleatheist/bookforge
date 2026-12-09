@@ -125,6 +125,8 @@ import {
   assertVoiceRowLoadable,
   crucibleVoiceFor,
   describeCrucibleRefusal,
+  rendersByChapter,
+  submitChapteredRender,
 } from './render';
 import { crucibleVoiceBand, renderBandFor } from './voice-band';
 import { CrucibleRenderNotDone, downloadRenderArtifacts } from './render-artifacts';
@@ -402,14 +404,25 @@ export async function runCrucibleReroll(
     let jobId: string;
     try {
       // eslint-disable-next-line no-await-in-loop -- takes are serial: one exclusive lane at a time
-      jobId = await client.render({
-        voice,
-        language: options.language.trim(),
-        take: rung,
-        chunks: options.chunks,
-        retake: true,
-        band: retakeBand,
-      });
+      // A DRAMA 3 RE-ROLL GIVES EACH SENTENCE A CHAPTER OF ITS OWN, so none is rendered with another's
+      // audio as its history: these are scattered sentences, and the voice's history would otherwise run
+      // from one to the next. The right history is the book's own previous take (BF-11, resume seeds).
+      jobId = rendersByChapter(voiceRow)
+        ? await submitChapteredRender(client, {
+          voice,
+          language: options.language.trim(),
+          take: rung,
+          chunks: options.chunks.map((chunk) => ({ index: chunk.index, text: chunk.text, chapter: chunk.index })),
+          band: retakeBand,
+        })
+        : await client.render({
+          voice,
+          language: options.language.trim(),
+          take: rung,
+          chunks: options.chunks,
+          retake: true,
+          band: retakeBand,
+        });
     } catch (err) {
       throw describeCrucibleRefusal(err, server);
     }

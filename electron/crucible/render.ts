@@ -166,6 +166,62 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
   'deathstalker-drama3': 'deathstalker-drama3',
 };
 
+/**
+ * A Drama 3 book render, submitted with each chunk's chapter (CRU-62).
+ *
+ * THE SAME JOB `client.render` SUBMITS, plus `chapter` on every chunk. It goes through
+ * `client.submit` because the pinned SDK (2.0.40) builds a render's chunks as `{index, text}` and
+ * drops the field; @crucible/client 3.11.25 carries it, and adopting that needs a foundry-core
+ * release that peers on ^3 (BF-11). Then this becomes `client.render({..., chunks})` again.
+ *
+ * `history` is left out, so the voice's own default applies (Owen: configured on the voice). Every
+ * chunk must name its chapter: a chunk without one would join an unnamed chapter of its own on the
+ * server, and history would run across it.
+ */
+export async function submitChapteredRender(
+  client: Awaited<ReturnType<typeof crucibleClientFor>>,
+  job: {
+    voice: string;
+    language: string;
+    take: number;
+    chunks: readonly BookRenderChunk[];
+    band: ReturnType<typeof renderBandFor>;
+  },
+): Promise<string> {
+  const seen = new Set<number>();
+  const chunks = job.chunks.map((chunk, at) => {
+    if (!Number.isInteger(chunk.chapter) || (chunk.chapter as number) < 0) {
+      throw new CrucibleRenderRefused(
+        'crucible_chunk_without_chapter',
+        `chunk ${chunk.index} (chunks[${at}]) has no chapter, and voice "${job.voice}" renders each chapter with `
+        + 'its own history. The caller builds chunks from prep\'s chapter_sentences; a chunk without a chapter '
+        + 'means that map was not read.',
+      );
+    }
+    if (seen.has(chunk.index)) {
+      throw new CrucibleRenderRefused('crucible_chunk_index_repeated',
+        `chunk index ${chunk.index} appears twice; an index names the artifact <index>.flac.`);
+    }
+    seen.add(chunk.index);
+    if (!chunk.text.trim()) {
+      throw new CrucibleRenderRefused('crucible_chunk_blank', `chunk ${chunk.index} is blank.`);
+    }
+    return { index: chunk.index, text: chunk.text, chapter: chunk.chapter as number };
+  });
+  return client.submit({
+    type: 'tts',
+    model: job.voice,
+    params: {
+      language: job.language,
+      take: job.take,
+      chunks,
+      retake: true,
+      band: job.band,
+    },
+    inputs: {},
+  });
+}
+
 /** A voice, an engine or a server this render cannot use, named. */
 export class CrucibleRenderRefused extends Error {
   /** The refusal's own name, for a caller that acts on it. */
@@ -600,6 +656,25 @@ export interface CrucibleRenderProgress {
   readonly downloaded: number;
 }
 
+/**
+ * One chunk of a book render: the SDK's `{index, text}`, plus the chapter it belongs to.
+ *
+ * `chapter` is the index of its chapter in prep's `chapter_sentences`. It is sent only for a voice
+ * whose engine renders with history (Drama 3, CRU-62): there it resets a chunk's history at each
+ * chapter and orders a chapter's chunks. A Higgs render sends `{index, text}` as before.
+ */
+export interface BookRenderChunk extends RenderChunk {
+  readonly chapter?: number;
+}
+
+/** Narrator engines whose renders take `chapter` on each chunk (Crucible's HISTORY_ENGINES). */
+const CHAPTERED_ENGINES: ReadonlySet<string> = new Set(['drama3']);
+
+/** True when a voice's engine renders each chapter with history, so every chunk must name its chapter. */
+export function rendersByChapter(row: { readonly narratorEngine?: string | null }): boolean {
+  return CHAPTERED_ENGINES.has(row.narratorEngine ?? '');
+}
+
 export interface RunCrucibleRenderOptions {
   /** Names an entry in `<userData>/crucible-servers.json`. `local` once 2.1 lands. */
   readonly server: string;
@@ -623,7 +698,7 @@ export interface RunCrucibleRenderOptions {
    * cannot see"). A resume passes only the chunks that are still missing — that
    * is a smaller book, not a smaller batch.
    */
-  readonly chunks: readonly RenderChunk[];
+  readonly chunks: readonly BookRenderChunk[];
   /** `prepInfo.chaptersDirSentences`. Must already exist — prep makes it. */
   readonly sentencesDir: string;
   /**
@@ -810,14 +885,22 @@ export async function runCrucibleRender(
       + `guarded against pace ${retakeBand.pace_chars_per_sec} ch/s `
       + `(${retakeBand.min_chars_per_sec}-${retakeBand.max_chars_per_sec})`);
     try {
-      jobId = await client.render({
-        voice,
-        language,
-        take: CRUCIBLE_RENDER_TAKE,
-        chunks: options.chunks,
-        retake: true,
-        band: retakeBand,
-      });
+      if (rendersByChapter(row)) {
+        jobId = await submitChapteredRender(client, {
+          voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks, band: retakeBand,
+        });
+        log(`chapters tagged for history: ${new Set(options.chunks.map((c) => c.chapter)).size} chapter(s); `
+          + 'the voice\'s own history mode applies');
+      } else {
+        jobId = await client.render({
+          voice,
+          language,
+          take: CRUCIBLE_RENDER_TAKE,
+          chunks: options.chunks.map(({ index, text }) => ({ index, text })),
+          retake: true,
+          band: retakeBand,
+        });
+      }
     } catch (err) {
       throw describeCrucibleRefusal(err, server);
     }

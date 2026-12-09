@@ -3752,7 +3752,9 @@ export async function prepareSession(
   // THE BAND, AS NUMBERS. The venue's `GET /v1/voices` band (`packed`, read by the caller) becomes a
   // floor and a cap HERE, and prep packs to what it is handed.
   const budget = higgsPrepBudget(higgsModel, packed.band);
-  console.log(`[PARALLEL-TTS] Prep packs ${higgsModel.id} between ${budget.floorChars} and ${budget.capChars} chars for ${venue.server}`);
+  console.log(budget.targetChars !== undefined
+    ? `[PARALLEL-TTS] Prep packs ${higgsModel.id} toward ${budget.targetChars} chars (cap ${budget.capChars}) for ${venue.server}`
+    : `[PARALLEL-TTS] Prep packs ${higgsModel.id} between ${budget.floorChars} and ${budget.capChars} chars for ${venue.server}`);
 
   // Hoisted OUTSIDE the promise so the tails remain visible after it settles —
   // needed for the exit-0 validation below and the stall-timeout reject message.
@@ -3778,6 +3780,7 @@ export async function prepareSession(
         higgsVoice: higgsModel.id,
         maxChars: budget.capChars,
         floorChars: budget.floorChars,
+        ...(budget.targetChars !== undefined ? { targetChars: budget.targetChars } : {}),
         ...(higgsModel.chunkGap ? { sentenceGap: higgsModel.chunkGap.injectS } : {}),
         // ONE CHUNK PER SOURCE ROW: the language-learning pipeline and the CLI's `--as-chunks` harness.
         ...(settings.sentencePerParagraph ? { sentencePerParagraph: true } : {}),
@@ -4212,12 +4215,17 @@ async function decideAndRememberVenue(session: ConversionSession): Promise<Gener
  * no file for, and neither does this.
  */
 async function readFlattenedChunkTexts(prepInfo: PrepInfo): Promise<string[]> {
+  return (await readChapteredChunkTexts(prepInfo)).map((c) => c.text);
+}
+
+/** Every chunk's text in book order, with the index of the chapter it belongs to in `chapter_sentences`. */
+async function readChapteredChunkTexts(prepInfo: PrepInfo): Promise<{ text: string; chapter: number }[]> {
   const statePath = path.join(toReadablePath(prepInfo.processDir), 'session-state.json');
   const state = JSON.parse(await fs.readFile(statePath, 'utf-8'));
   if (!Array.isArray(state.chapter_sentences)) {
     throw new Error(`session-state.json has no chapter_sentences: ${statePath}`);
   }
-  return state.chapter_sentences.flat() as string[];
+  return (state.chapter_sentences as string[][]).flatMap((texts, chapter) => texts.map((text) => ({ text, chapter })));
 }
 
 /**
@@ -4232,10 +4240,10 @@ async function readFlattenedChunkTexts(prepInfo: PrepInfo): Promise<string[]> {
  */
 async function crucibleChunksForSession(
   session: ConversionSession,
-): Promise<{ index: number; text: string }[]> {
+): Promise<{ index: number; text: string; chapter: number }[]> {
   const prep = session.prepInfo;
   if (!prep) throw new Error('a Crucible render needs prep info; prepareSession has not run');
-  const texts = await readFlattenedChunkTexts(prep);
+  const rows = await readChapteredChunkTexts(prep);
   const sentencesDir = toReadablePath(prep.chaptersDirSentences);
 
   const wanted = new Set<number>();
@@ -4247,16 +4255,16 @@ async function crucibleChunksForSession(
     for (let i = worker.sentenceStart; i <= worker.sentenceEnd; i++) wanted.add(i);
   }
 
-  const chunks: { index: number; text: string }[] = [];
+  const chunks: { index: number; text: string; chapter: number }[] = [];
   for (const index of [...wanted].sort((a, b) => a - b)) {
     if (index < 0 || index >= prep.totalSentences) continue;
-    const text = texts[index];
+    const text = rows[index]?.text;
     if (!text || !text.trim()) continue;             // the worker writes no file either
     try {
       const stat = await fs.stat(path.join(sentencesDir, `${index}.flac`));
       if (stat.size > RESUME_MIN_BYTES) continue;    // already rendered (seeded or resumed)
     } catch { /* absent — render it */ }
-    chunks.push({ index, text });
+    chunks.push({ index, text, chapter: rows[index].chapter });
   }
   return chunks;
 }

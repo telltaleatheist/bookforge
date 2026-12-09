@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+/**
+ * Keeper: a Drama 3 book is packed TOWARD its voice's target, in sentences, never past its cap.
+ *
+ *   npx tsc -p tsconfig.electron.json && node tools/test-drama3-target-packer.js
+ *
+ * Owen, decision #585 (2026-12-08): about 500-600 characters a chunk, cut at sentence ends. Crucible
+ * states it as `target_chars` (550 for deathstalker-drama3) and a cap (`max_chars` 1000), and Owen
+ * asked that Drama 3 not inherit Higgs's packing ("these are totally different engines").
+ * `packTowardTarget` is that rule; `chunkDocument` takes it when prep is handed a target.
+ */
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { skipLine } = require('./keeper-skip.js');
+
+const REPO = path.resolve(__dirname, '..');
+const MOD = path.join(REPO, 'dist', 'electron', 'narrator', 'text', 'paragraph-packer.js');
+if (!fs.existsSync(MOD)) {
+  console.log(skipLine('dist/electron/narrator/text/paragraph-packer.js is not built — run npx tsc -p tsconfig.electron.json'));
+  process.exit(0);
+}
+const packer = require(MOD);
+
+let passed = 0;
+const failures = [];
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok  ${name}`);
+  } catch (err) {
+    failures.push(name);
+    console.log(`FAIL  ${name}\n      ${err && err.message}`);
+  }
+}
+
+let at = 0;
+const block = (text, kind = 'paragraph') => ({ text, kind, doc: 'd', index: at++ });
+/** A sentence of about `n` characters, ending in a full stop. */
+function sentence(n, word = 'word') {
+  const words = [];
+  while (words.join(' ').length < n - 1) words.push(word);
+  const s = words.join(' ');
+  return `${s[0].toUpperCase()}${s.slice(1)}.`;
+}
+const spokenLength = (chunk) => chunk.replace(/\[[a-z]+\]/g, '').length;
+const LEAD = '[break]';
+
+check('long paragraphs are cut at sentence ends into chunks near the target', () => {
+  at = 0;
+  const para = Array.from({ length: 30 }, () => sentence(90)).join(' ');
+  const report = packer.packTowardTarget([block(para), block(para)], 550, 1000);
+  const lengths = report.chunks.map((c) => spokenLength(c.text));
+  // Every chunk but each run's last lands within one sentence of the target.
+  for (const n of lengths.slice(0, -1)) assert.ok(n >= 550 - 90 && n <= 550 + 90, `a chunk of ${n} chars, target 550`);
+  for (const c of report.chunks) {
+    assert.ok(c.text.startsWith(LEAD), 'a chunk lost its lead marker');
+    assert.ok(/\.$/.test(c.text), `a chunk does not end at a sentence end: ${c.text.slice(-20)}`);
+  }
+});
+
+check('short paragraphs join until the target, and never past the cap', () => {
+  at = 0;
+  const blocks = Array.from({ length: 20 }, () => block(sentence(120)));
+  const report = packer.packTowardTarget(blocks, 550, 1000);
+  for (const c of report.chunks) assert.ok(spokenLength(c.text) <= 1000);
+  const firsts = report.chunks.slice(0, -1).map((c) => spokenLength(c.text));
+  // Within half a paragraph (121 chars) of the target, counted with the 7-char lead marker the cap counts.
+  for (const n of firsts) assert.ok(Math.abs(n + LEAD.length - 550) <= 61, `a chunk of ${n} chars, target 550`);
+  assert.ok(report.merges > 0, 'nothing merged');
+});
+
+check('a heading starts a chunk and travels with the text after it; a scene break stands between', () => {
+  at = 0;
+  const blocks = [
+    block(sentence(300)),
+    block('Chapter Two', 'heading'),
+    block(sentence(300)),
+    block('', 'scene-break'),
+    block(sentence(300)),
+  ];
+  const report = packer.packTowardTarget(blocks, 550, 1000);
+  assert.strictEqual(report.chunks.length, 3, report.chunks.map((c) => c.text.slice(0, 30)).join(' | '));
+  assert.ok(report.chunks[1].text.startsWith(`${LEAD}[heading]Chapter Two`), report.chunks[1].text.slice(0, 40));
+  assert.deepStrictEqual(report.chunks[1].blocks, [1, 2]);
+});
+
+check('a sentence over the cap is cut at a clause, and one no clause divides is refused by name', () => {
+  at = 0;
+  const long = `${Array.from({ length: 12 }, () => sentence(100).slice(0, -1)).join(', ')}.`;
+  const report = packer.packTowardTarget([block(long)], 550, 600);
+  for (const c of report.chunks) assert.ok(spokenLength(c.text) <= 600, `a ${spokenLength(c.text)}-char chunk past a 600 cap`);
+  assert.ok(report.sentencesClauseSplit > 0, 'the clause cut was not used');
+  at = 0;
+  assert.throws(() => packer.packTowardTarget([block(`${'a'.repeat(700)}.`)], 550, 600), packer.SentenceOverCapUnsplittable);
+});
+
+check('a target above the cap is refused', () => {
+  assert.throws(() => packer.packTowardTarget([block('Hi.')], 1200, 1000), /within the cap/);
+});
+
+check('chunkDocument packs toward the target when prep hands it one, and by the band when it does not', () => {
+  const html = `<html><body>${Array.from({ length: 12 }, () => `<p>${Array.from({ length: 4 }, () => sentence(110)).join(' ')}</p>`).join('')}</body></html>`;
+  const base = { cap: 1000, floorChars: 300, sourceKind: packer.EPUB_NATIVE, skipHeadings: false, sentencePerParagraph: false, log: () => undefined };
+  const aimed = packer.chunkDocument(0, html, 'd.xhtml', { ...base, targetChars: 550 });
+  const banded = packer.chunkDocument(0, html, 'd.xhtml', base);
+  const middle = (chunks) => chunks.slice(0, -1).map(spokenLength);
+  for (const n of middle(aimed)) assert.ok(Math.abs(n - 550) <= 120, `target policy made a ${n}-char chunk`);
+  assert.notDeepStrictEqual(aimed, banded, 'the target changed nothing');
+});
+
+console.log(`\n${passed} passed, ${failures.length} failed`);
+process.exitCode = failures.length === 0 ? 0 : 1;

@@ -441,6 +441,143 @@ export function packParagraphs(
   return report;
 }
 
+/**
+ * Tier 1 for an engine that states a TARGET rather than a band: Fish Audio Drama 3.
+ *
+ * Owen, decision #585 (2026-12-08): about 500-600 characters a chunk, cut at sentence ends. Crucible
+ * states it as the voice's `target_chars` (550 for deathstalker-drama3) and dropped the safe band, and
+ * Owen asked that Drama 3 not inherit Higgs's packing rules ("these are totally different engines").
+ * So this is not `packParagraphs` with other numbers. It works in SENTENCES: a chunk takes the next
+ * sentence while that brings it closer to the target, then closes, so chunks land around the target
+ * whatever the paragraph lengths. Paragraphs inside one run join freely. The walls are the same as
+ * `packParagraphs`'s (a heading starts a new chunk and travels with the text after it; a table,
+ * scene break or chapter start stands alone), and so are the markers each chunk carries. `cap` is the
+ * voice's `max_chars`, which no chunk crosses; a single sentence over it is cut at clauses as the
+ * last resort, exactly as `cutToFit` does, and refused if no clause divides it.
+ */
+export function packTowardTarget(
+  input: readonly Block[],
+  target: number,
+  cap: number,
+  options: { walls?: ReadonlySet<BlockKind>; log?: Log } = {},
+): PackReport {
+  const walls = options.walls ?? DEFAULT_WALLS;
+  const log = options.log ?? (() => undefined);
+  if (walls.has(PARAGRAPH)) throw new Error('paragraph cannot be a wall: nothing would ever merge');
+  if (!(cap > 0)) throw new Error(`the cap must be positive, got ${cap}`);
+  if (!(target > 0) || target > cap) throw new Error(`the target ${target} must be positive and within the cap ${cap}`);
+  const blocks = input.map((block) => ({ ...block, text: foldCapsRun(block.text) }));
+  const lead = smlToken('break');
+
+  interface Unit { text: string; block: number; heading: boolean; first: boolean; last: boolean }
+  const report: PackReport = {
+    chunks: [],
+    paragraphsSentenceSplit: 0,
+    merges: 0,
+    droppedJoinTokens: 0,
+    overBudgetSentences: 0,
+    sentencesClauseSplit: 0,
+    overCapChunks: 0,
+  };
+  const prefixFor = (group: readonly Unit[]): string =>
+    (group.length > 0 && group[0].heading ? `${lead}${markerFor(HEADING)}` : lead);
+  const lengthOf = (group: readonly Unit[]): number =>
+    prefixFor(group).length + pyLen(spoken(group.map((u) => u.text).join(' ')));
+
+  const unitsOf = (block: Block, text: string): Unit[] => {
+    if (block.kind === HEADING) return [{ text, block: block.index, heading: true, first: true, last: true }];
+    const budget = cap - lead.length;
+    const pieces: string[] = [];
+    for (const sentence of splitSentences(text)) {
+      if (pyLen(spoken(sentence)) <= budget) {
+        pieces.push(sentence);
+        continue;
+      }
+      const split = splitOverCapSentence(sentence, cap, budget);
+      if (split === null) {
+        report.overBudgetSentences += 1;
+        throw new SentenceOverCapUnsplittable(
+          `sentence_over_cap_unsplittable: a sentence of ${pyLen(spoken(sentence))} characters is longer than the voice's ${cap}-character cap (the lead marker included), and no ";", ":", dash or comma divides it into pieces that fit. This packer never cuts mid-clause and never truncates. Break the sentence in the text pass. The sentence: ${pyRepr(spoken(sentence))}`,
+        );
+      }
+      report.sentencesClauseSplit += 1;
+      log(`pack_toward_target: ONE SENTENCE of ${pyLen(spoken(sentence))} chars against a ${budget}-char budget; cut at ${split.boundaries.map((b) => CLAUSE_TIER_LABEL[b]).join(' then ')} into ${split.pieces.length} piece(s)`);
+      pieces.push(...split.pieces);
+    }
+    return pieces.map((piece, n) => ({
+      text: piece, block: block.index, heading: false, first: n === 0, last: n === pieces.length - 1,
+    }));
+  };
+
+  const emit = (group: readonly Unit[]): void => {
+    const length = lengthOf(group);
+    if (length > cap) {
+      throw new Error(`pack_toward_target built a ${length}-char chunk against a ${cap}-char cap; this is a packer bug`);
+    }
+    const indices = [...new Set(group.map((u) => u.block))];
+    const dropped = Math.max(0, indices.length - 1);
+    if (indices.length > 1) report.merges += 1;
+    report.droppedJoinTokens += dropped;
+    if (!group[group.length - 1].last) report.paragraphsSentenceSplit += 1;
+    report.chunks.push({
+      text: `${prefixFor(group)}${group.map((u) => u.text).join(' ')}`,
+      kind: group.every((u) => u.heading) ? 'heading' : 'prose',
+      blocks: indices,
+      sentenceSplit: !(group[0].first && group[group.length - 1].last),
+      droppedJoinTokens: dropped,
+    });
+  };
+
+  let run: Unit[] = [];
+  const flush = (): void => {
+    let group: Unit[] = [];
+    for (const unit of run) {
+      if (group.length === 0) {
+        group = [unit];
+        continue;
+      }
+      const now = lengthOf(group);
+      const next = lengthOf([...group, unit]);
+      // Take the sentence while it brings the chunk closer to the target (a tie takes it), never past the cap.
+      if (next <= cap && Math.abs(next - target) <= Math.abs(now - target)) {
+        group.push(unit);
+        continue;
+      }
+      emit(group);
+      group = [unit];
+    }
+    if (group.length > 0) emit(group);
+    run = [];
+  };
+
+  for (const block of blocks) {
+    if (walls.has(block.kind)) {
+      flush();
+      if (block.kind === HEADING && pyStrip(block.text)) {
+        run.push(...unitsOf(block, closedBlockText(block)));
+        continue;
+      }
+      if ((block.kind === ITEM || block.kind === TABLE) && pyStrip(block.text)) {
+        // A wall block stands alone, cut at sentences only if it is over the cap: the Higgs rule, which
+        // the target does not change (a table row merged into prose would be read as prose).
+        emitBounded(report, log, {
+          text: closedBlockText(block),
+          prefix: `${lead}${markerFor(block.kind)}`,
+          kind: chunkKind(block.kind),
+          blocks: [block.index],
+          cap,
+          splitOverCap: true,
+        });
+      }
+      continue;
+    }
+    const text = pyStrip(block.kind === ITEM ? closedBlockText(block) : block.text);
+    if (text) run.push(...unitsOf(block, text));
+  }
+  flush();
+  return report;
+}
+
 /** A tag's text with its line breaks read as spaces, and nothing else joined. */
 export function markupText(tag: SoupTag): string {
   const out: string[] = [];
@@ -619,6 +756,11 @@ export function extractBlocks(soup: SoupTag, docName: string, sourceKind: Source
 export interface ChunkerOptions {
   readonly cap: number;
   readonly floorChars: number;
+  /**
+   * Present: pack TOWARD this many characters, in sentences (`packTowardTarget`), and `floorChars` is
+   * not used. The engine's rule, not a tuning: Drama 3 states a target, Higgs a band.
+   */
+  readonly targetChars?: number;
   readonly sourceKind: SourceKind;
   readonly walls?: ReadonlySet<BlockKind>;
   readonly skipHeadings: boolean;
@@ -666,6 +808,12 @@ export function chunkDocument(idx: number, html: string, docName: string, option
     blocks = blocks.map((b) => (b.kind === HEADING ? { text: '', kind: CHAPTER_START, doc: b.doc, index: b.index } : b));
   }
 
+  const target = options.targetChars;
+  if (target !== undefined && !onePerRow) {
+    const aimed = packTowardTarget(blocks, target, cap, { walls: options.walls, log });
+    log(`[target policy] ${blocks.length} block(s) -> ${aimed.chunks.length} chunk(s) aimed at ${target} chars (cap ${cap}); ${aimed.merges} merge(s), ${aimed.paragraphsSentenceSplit} paragraph(s) cut at a sentence`);
+    return aimed.chunks.map((chunk) => chunk.text);
+  }
   const report = packParagraphs(blocks, cap, {
     floorChars: onePerRow ? 0 : floorChars,
     walls: options.walls,

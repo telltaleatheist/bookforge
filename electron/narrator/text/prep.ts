@@ -61,6 +61,8 @@ export interface PrepOptions {
   /** The voice's band, as the rendering Crucible states it. */
   readonly maxChars: number;
   readonly floorChars: number;
+  /** Present: pack toward this many characters instead of between floor and cap (a Drama 3 voice's target_chars). */
+  readonly targetChars?: number;
   /**
    * The voice's join silence, in seconds, for `gaps.json`. The Python read it from NARRATOR_SENTENCE_GAP on
    * its own spawn; a worker thread has no spawn of its own, so the door states it. Absent reads the environment.
@@ -316,6 +318,7 @@ export async function prepSession(
       policy: 'paragraph',
       engine: options.ttsEngine,
       floor_chars: onePerRow ? 0 : options.floorChars,
+      ...(options.targetChars !== undefined && !onePerRow ? { target_chars: options.targetChars } : {}),
       source_kind: sourceKind,
       walls: [...DEFAULT_WALLS].sort(),
       budget,
@@ -327,6 +330,8 @@ export async function prepSession(
         + "guards every take against it; a row longer than the cap is the operator's chunk and the engine's truncation guard answers for it.";
       log('[chunking] paragraph policy, ONE CHUNK PER SOURCE ROW (sentence_per_paragraph): no merge floor, no cap split; '
         + `cap=${options.maxChars} chars is the render's guard, source=${sourceKind}`);
+    } else if (options.targetChars !== undefined) {
+      log(`[chunking] target policy: aim=${options.targetChars} chars in sentences, cap=${options.maxChars} chars, source=${sourceKind}`);
     } else {
       log(`[chunking] paragraph policy: floor=${options.floorChars} chars, cap=${options.maxChars} chars, source=${sourceKind}`);
     }
@@ -334,6 +339,7 @@ export async function prepSession(
     const walked = await getChapters(book, processDir, language, {
       cap: options.maxChars,
       floorChars: options.floorChars,
+      ...(options.targetChars !== undefined ? { targetChars: options.targetChars } : {}),
       sourceKind,
       skipHeadings,
       sentencePerParagraph: onePerRow,
