@@ -179,10 +179,15 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
  * `band`): no pace check, no re-roll, no split ladder. The voice's provisional pace band (borrowed from
  * Higgs's convention, not measured) is not consulted. finetuning's tests decide whether it comes back.
  *
- * `history` is left out, so the voice's own default applies (Owen: configured on the voice). Every
- * chunk must name its chapter: a chunk without one would join an unnamed chapter of its own on the
- * server, and history would run across it.
+ * `history` IS SENT, always: "previous" (each chunk hears the one before it in its chapter). Crucible
+ * makes history a per-render option, off unless the job turns it on (Owen, 2026-12-09: "if they arent
+ * activated, it just renders without either"), so leaving it out would render a book plain. 3.11.26
+ * already takes the field, and "previous" is what the voice's default was. Every chunk must name its
+ * chapter: a chunk without one would join an unnamed chapter of its own on the server, and history
+ * would run across it.
  */
+export const DRAMA3_BOOK_HISTORY = 'previous';
+
 export async function submitChapteredRender(
   client: Awaited<ReturnType<typeof crucibleClientFor>>,
   job: {
@@ -219,6 +224,7 @@ export async function submitChapteredRender(
       language: job.language,
       take: job.take,
       chunks,
+      history: DRAMA3_BOOK_HISTORY,
       retake: false,
     },
     inputs: {},
@@ -887,7 +893,7 @@ export async function runCrucibleRender(
       if (rendersByChapter(row)) {
         log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
           + `unguarded (Drama 3 renders each chunk once), ${new Set(options.chunks.map((c) => c.chapter)).size} `
-          + 'chapter(s) tagged; the voice\'s own history mode applies');
+          + `chapter(s) tagged, history "${DRAMA3_BOOK_HISTORY}"`);
         jobId = await submitChapteredRender(client, {
           voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks,
         });

@@ -1364,7 +1364,7 @@ async function restartedServerChecks() {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Drama 3: every chunk names its chapter (CRU-62), and the voice's history applies
+// Drama 3: every chunk names its chapter (CRU-62), and the render turns history on
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DRAMA3_ROW = () => voiceRow('deathstalker-drama3', {
@@ -1390,13 +1390,14 @@ async function drama3Checks() {
     await fake.close();
   }
 
-  await check('a Drama 3 render sends each chunk WITH its chapter, and leaves history to the voice', () => {
+  await check('a Drama 3 render sends each chunk WITH its chapter, and turns history on itself', () => {
     assert.strictEqual(fake.state.submitted.length, 1);
     const body = fake.state.submitted[0];
     assert.strictEqual(body.type, 'tts');
     assert.strictEqual(body.model, 'deathstalker-drama3');
     assert.deepStrictEqual(body.params.chunks, chaptered, 'the chapters did not reach the server');
-    assert.ok(!('history' in body.params), "BookForge stated a history; the voice's own default is the rule");
+    // Crucible makes history off unless the job turns it on (Owen, 2026-12-09), so BookForge must state it.
+    assert.strictEqual(body.params.history, 'previous', 'a Drama 3 render left history unstated, so it would render plain');
     assert.ok(!('previous' in body.params), 'a fresh render carries no resume seeds');
     // Unguarded (Owen, 2026-12-08: "lets disable it for drama for now"): one render per chunk, no band.
     assert.strictEqual(body.params.retake, false, 'a Drama 3 render asked for the retake checks');
