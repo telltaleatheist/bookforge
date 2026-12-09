@@ -113,9 +113,9 @@
     "quire:probe-host": "npx tsc -p tsconfig.electron.json && npm run build:quire-vendor && node tools/probe-quire-host.js",
     "quire:viewer-bench": "npx tsc -p tsconfig.electron.json && npm run build:quire-vendor && node tools/epub-viewer-harness.js",
     "build:quire-vendor": "node -e \"require('fs').cpSync('packages/quire/vendor','dist/packages/quire/vendor',{recursive:true})\"",
-    "temper": "..\\orpheus-finetune\\temper.cmd serve --open",
-    "temper:bg": "..\\orpheus-finetune\\temper.cmd serve --detach --open",
-    "temper:stop": "..\\orpheus-finetune\\temper.cmd serve --stop"
+    "temper": "..\\finetuning\\temper.cmd serve --open",
+    "temper:bg": "..\\finetuning\\temper.cmd serve --detach --open",
+    "temper:stop": "..\\finetuning\\temper.cmd serve --stop"
   },
   "prettier": {
     "printWidth": 100,
