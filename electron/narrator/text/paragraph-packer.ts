@@ -493,7 +493,10 @@ export function packTowardTarget(
         pieces.push(sentence);
         continue;
       }
-      const split = splitOverCapSentence(sentence, cap, budget);
+      // Every piece is a unit that may open a chunk behind the lead marker, so every piece, not
+      // only the first, must fit the budget. Passing the cap here let a later piece reach the cap
+      // and the chunk overshoot it by the marker (a 505-char chunk against 500, Kershaw, 2026-12-09).
+      const split = splitOverCapSentence(sentence, budget, budget);
       if (split === null) {
         report.overBudgetSentences += 1;
         throw new SentenceOverCapUnsplittable(

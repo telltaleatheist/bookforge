@@ -97,6 +97,17 @@ check('a sentence over the cap is cut at a clause, and one no clause divides is 
   assert.throws(() => packer.packTowardTarget([block(`${'a'.repeat(700)}.`)], 550, 600), packer.SentenceOverCapUnsplittable);
 });
 
+check('every clause piece fits behind the lead marker, not only the first (Kershaw, 2026-12-09)', () => {
+  // Cut at ';', the second piece is under the 500 cap but over the 493 the lead marker leaves.
+  // It must be cut again at its comma, never packed into a chunk past the cap.
+  at = 0;
+  const first = sentence(400).slice(0, -1);
+  const second = `${sentence(250).slice(0, -1).toLowerCase()}, ${sentence(245).slice(0, -1).toLowerCase()}.`;
+  assert.ok(second.length > 500 - LEAD.length && second.length <= 500, `the fixture's second piece is ${second.length} chars`);
+  const report = packer.packTowardTarget([block(`${first}; ${second}`)], 450, 500);
+  for (const c of report.chunks) assert.ok(c.text.length <= 500, `a ${c.text.length}-char chunk past a 500 cap`);
+});
+
 check('a target above the cap is refused', () => {
   assert.throws(() => packer.packTowardTarget([block('Hi.')], 1200, 1000), /within the cap/);
 });
