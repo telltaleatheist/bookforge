@@ -161,8 +161,9 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
   // the catalog's default row; Crucible calls it `higgs-default` because on a
   // server "default" would have to mean something about the server.
   default: 'higgs-default',
-  // Fish Audio Drama 3. The released Deathstalker fine-tune (checkpoint 2100,
-  // Owen's pick, 2026-12-08), same word both sides; Mac first, PC after CRU-56.
+  // Fish Audio Drama 3. The released Deathstalker fine-tune, same word both sides.
+  // Which checkpoint serves it is Crucible's: 2100 (Owen's pick, 2026-12-08), then
+  // 2700 of the 10 h voice (Owen's ruling, 2026-12-09; PC on Crucible 3.11.53).
   'deathstalker-drama3': 'deathstalker-drama3',
 };
 
