@@ -222,11 +222,18 @@ export { sitsInCitation, bareWord };
  * its sentence period hid it, so the gate protected it from every reading. Same
  * prompt, same rules.
  *
+ * n19 -> n20 (2026-12-10): a British clock before a meridiem, "2.00 p.m.", is a
+ * clock (`CLOCK_MERIDIEM` takes `H.MM` as well as `H:MM`) and reads "two p.m.".
+ * Before, it fell to the model, which on Kershaw returned "2.00 P M Then": the
+ * hour left a decimal for the narrator ("two point zero zero") and the
+ * meridiem's full stops dropped, ending no sentence. A RULE MOVE: a book cleaned
+ * at n19 is stale.
+ *
  * A BUMP HERE IS A CROSS-REPO EVENT. These rules are vendored byte-for-byte into
  * orpheus-finetune's `pipeline/normalization/vendor/` and drift-checked on every
  * training build — see docs/NARRATION_TEXT_PASS.md.
  */
-export const NORMALIZER_VERSION = 'n19';
+export const NORMALIZER_VERSION = 'n20';
 
 /** How much of the model's answer to keep in the record when it will not parse. */
 const RAW_ANSWER_EXCERPT = 600;

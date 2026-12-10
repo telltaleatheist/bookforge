@@ -145,6 +145,20 @@
     "want": "Dinner at seven thirty P.M. as always."
   },
   {
+    "id": "clock-british-meridiem",
+    "stage": "rules",
+    "rule": "clock",
+    "in": "There, he never left his room before 2.00 p.m. Then, he went to lunch.",
+    "want": "There, he never left his room before two p.m. Then, he went to lunch."
+  },
+  {
+    "id": "clock-british-minutes",
+    "stage": "rules",
+    "rule": "clock",
+    "in": "He arrived at 10.15 a.m. and left.",
+    "want": "He arrived at ten fifteen a.m. and left."
+  },
+  {
     "id": "clock-oclock",
     "stage": "rules",
     "rule": "clock",
@@ -301,6 +315,13 @@
     "rule": "leave",
     "in": "call (405) 235-5396 after six",
     "want": "call (405) 235-5396 after six"
+  },
+  {
+    "id": "leave-british-bare-decimal",
+    "stage": "leave",
+    "rule": "leave",
+    "in": "It weighed 6.00 kg before 6.00 and after.",
+    "want": "It weighed 6.00 kg before 6.00 and after."
   },
   {
     "id": "leave-clock-range",

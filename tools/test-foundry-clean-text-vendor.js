@@ -517,7 +517,14 @@ const VENDOR_LEAVES = '770480d';
  * stays. This side's serial driver needs nothing. (bf02412, after 0.1.5, moves a doc comment back onto
  * `askAboutEach`; the next foundry-core adopted repins for it.)
  */
-const ONE_DOOR_BASELINE = '79a36ef';
+/*
+ * MOVED 2026-12-10, 79a36ef → fbd877b (foundry-core 0.1.10, what BookForge ships), read in full: of
+ * the three frozen files only tts-number-normalizer.ts moved, in three commits — bf02412 (a doc
+ * comment), c58c896 (`DEFAULT_NORMALIZER_MODEL` deleted; driver) and fbd877b (NORMALIZER_VERSION
+ * n19 → n20 for f5e69a1's British clock, a RULE MOVE that moved the constant as the doctrine asks).
+ * tts-spoken-forms.ts and tts-punctuation.ts are unchanged.
+ */
+const ONE_DOOR_BASELINE = 'fbd877b';
 const FROZEN_SINCE_BASELINE = [
   'src/clean/tts-number-normalizer.ts',
   'src/clean/tts-spoken-forms.ts',
@@ -563,7 +570,7 @@ const FILES = [
     theirs: 'src/clean/tts-number-rules.ts',
     vendoredAt: VENDOR_PASS,
     shipped: {
-      sha256: '1369200c27da3eab0e8d760fc543927913154100ea032730465920ca40f958b1',
+      sha256: '7d2aee87a9431edc5c931e4a9ba3f90866911360b1c28f76ccda34e14b88ad3e',
       why: 'the type-only `epub-processor.js` import retargeted to `./targets.js`, and the '
         + 'unreferenced `VOLUME_TOKEN` deleted (noUnusedLocals is on there). No rule moved. '
         + 'REPINNED 2026-09-24 for cf38ea2 (n8): the YEAR rules (pair form, whole ranges, period '
@@ -571,7 +578,10 @@ const FILES = [
         + 'RULE MOVE, NORMALIZER_VERSION n8, and this repository\'s copy was 3-way merged to '
         + 'match (see "THE DECISION OF 2026-09-24"). '
         + 'REPINNED 2026-09-24 (evening) for 4d67274 (n9): day ranges and pre-decimal sums are '
-        + 'detected and closed for the model. A RULE MOVE, and this side took the same diff.',
+        + 'detected and closed for the model. A RULE MOVE, and this side took the same diff. '
+        + 'REPINNED 2026-12-10 for f5e69a1 (foundry-core 0.1.9; n20 in fbd877b, 0.1.10): '
+        + '`CLOCK_MERIDIEM` takes a British `H.MM` before a meridiem ("2.00 p.m." reads "two '
+        + 'p.m."; Kershaw\'s "2.00 P M Then"). A RULE MOVE, and this side took the same diff.',
     },
   },
   {
@@ -579,7 +589,7 @@ const FILES = [
     theirs: 'src/clean/tts-number-normalizer.ts',
     vendoredAt: VENDOR_PASS,
     shipped: {
-      sha256: '868a9cecc4469f7d1e64d629e1755ac4d788fe34ba3156377da4a3b7e2877dc6',
+      sha256: 'a94c37ee8281d8c457f6e28be72f8c9a41256655241f7c34eacdc41d99b1f548',
       why: 'the type-only `epub-processor.js` import retargeted to `./targets.js`; '
         + '`askAboutEach` exported so the engine\'s door is a third caller rather than a second '
         + 'copy of the retry rules; `normalizeNarrationNumbers` deleted (291 lines, all about a '
@@ -707,7 +717,13 @@ const FILES = [
         + 'transform and its validator, this file is instruction to a model, and class 2b asks '
         + 'for no reading that validator did not already accept — tools/test-prompt-examples.js '
         + 'runs all 88 of the prompt\'s stated pairs through it. A prompt asking for rules '
-        + 'already ruled is not a rule move.',
+        + 'already ruled is not a rule move. '
+        + 'REPINNED 2026-12-10 at fbd877b (foundry-core 0.1.10), reading the three commits since '
+        + 'the last pin: bf02412 moves `askAboutEach`\'s doc comment back onto it (comment only); '
+        + 'c58c896 deletes `DEFAULT_NORMALIZER_MODEL` (the pass runs on the model the server '
+        + 'resolves for the clean act), a DRIVER change this side\'s serial driver does not take; '
+        + 'fbd877b moves NORMALIZER_VERSION n19 -> n20 for f5e69a1\'s British clock, a RULE MOVE '
+        + 'whose constant and history entry this side took.',
     },
   },
   {
@@ -715,11 +731,12 @@ const FILES = [
     theirs: 'test/clean/fixtures/text-normalization-cases.json',
     vendoredAt: VENDOR_PASS,
     shipped: {
-      resynced: 'cf38ea2',
-      sha256: '644ec9df7725dd3585f2d858e9c365ba10e7f2eec94aa971040c42165ea0a877',
+      resynced: 'fbd877b',
+      sha256: 'dfe845bc3bd5769ac6e49474f7bc49b1537a9e183f04cda533ee1b196517c832',
       why: 'n8 (cf38ea2) moved the year cases from the model to the rules (`changed_in`), and '
         + 'this side took the fixture byte-for-byte on 2026-09-24 — see "THE DECISION OF '
-        + '2026-09-24".',
+        + '2026-09-24". RESYNCED 2026-12-10 for f5e69a1 (n20): two British clocks '
+        + '(clock-british-meridiem, clock-british-minutes) and a bare-decimal leave, byte-for-byte.',
     },
   },
   {
@@ -779,7 +796,9 @@ const VERSIONS = [
     // n15 → n16: Foundry f57402c (years, rulers, transl./ed., month-first ranges).
     // n16 → n17: Foundry 1fd0e35 (a run of capitals that is a word is read as the word).
     // n17 → n18: Foundry a3400e0 (an unspaced hyphen where the sentence breaks is an em dash).
-    expected: 'n19',
+    // n18 → n19: Foundry 737cb30 (the light gate's numeral letters).
+    // n19 → n20: foundry-core 0.1.10 (a British clock "2.00 p.m." is a clock).
+    expected: 'n20',
   },
   {
     name: 'PUNCTUATION_SPEC_VERSION',

@@ -673,9 +673,16 @@ function* matches(re: RegExp, text: string): Generator<RegExpExecArray> {
  * Reading: "two p.m." for the hour, "two thirty p.m." past it, "ten oh five
  * a.m." under ten minutes; the meridiem is KEPT AS PRINTED (it is already
  * spoken as letters). A bare `H:00` reads "six o'clock".
+ *
+ * British books print the clock with a full stop, `2.00 p.m.`, and before a
+ * meridiem that is a clock too (Kershaw, Owen's Drama 3 render, 2026-12-09):
+ * with no rule it fell to the model, which returned "2.00 P M Then" - the
+ * hour left as a decimal, read "two point zero zero", and the meridiem's full
+ * stops dropped, so the sentence after it lost its end. Only before a
+ * meridiem: a bare `6.00` is a number, so `CLOCK_ON_THE_HOUR` stays colon-only.
  */
 const CLOCK_MERIDIEM = new RegExp(
-  '(?<![\\w:.\\-])(1[0-2]|0?[1-9]):([0-5]\\d)\\s*([AaPp])\\.?\\s?([Mm])\\.?(?![A-Za-z\\d])', 'g');
+  '(?<![\\w:.\\-])(1[0-2]|0?[1-9])[:.]([0-5]\\d)\\s*([AaPp])\\.?\\s?([Mm])\\.?(?![A-Za-z\\d])', 'g');
 const CLOCK_ON_THE_HOUR = /(?<![\w:.\-])(1[0-2]|0?[1-9]):00(?![\d:])/g;
 
 function clockMinutes(mm: string): string | null {
