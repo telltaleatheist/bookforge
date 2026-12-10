@@ -323,6 +323,8 @@ export async function prepSession(
       engine: options.ttsEngine,
       floor_chars: onePerRow ? 0 : options.floorChars,
       ...(options.targetChars !== undefined && !onePerRow ? { target_chars: options.targetChars } : {}),
+      // Drama 3 reads printed acronyms best (Owen, 2026-12-10, BF-12): spaced capitals are joined.
+      ...(options.ttsEngine === 'drama3' ? { join_spaced_capitals: true } : {}),
       source_kind: sourceKind,
       walls: [...DEFAULT_WALLS].sort(),
       budget,
@@ -347,6 +349,7 @@ export async function prepSession(
       sourceKind,
       skipHeadings,
       sentencePerParagraph: onePerRow,
+      joinSpacedCapitals: options.ttsEngine === 'drama3',
       log,
     }, log);
     if (!walked) {

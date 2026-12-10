@@ -93,3 +93,24 @@ export function foldCapsRun(text: string): string {
   const folded = tokens.slice(0, run).map((t) => (!t || isAcronym(t) ? t : titleCase(t)));
   return [...folded, ...tokens.slice(run)].join(' ');
 }
+
+/**
+ * A run of spaced single capitals joined back into the acronym it spells: "F B I" to "FBI",
+ * "N S D A P" to "NSDAP", "the S S-Obergruppenführer" to "the SS-Obergruppenführer". DRAMA 3 ONLY.
+ *
+ * The text cleanup spells a lettered acronym with spaces because a Higgs voice may read "FBI" as a
+ * word. Owen, 2026-12-10, after finetuning's A/B on deathstalker-drama3 (FBI, SS/SA, NSDAP, US/UK,
+ * OKW, JRR, NASA/CIA): "No spaces sounds best. This model probably has more world knowledge which
+ * informs how it should be said in English" (BF-12). So the cleaned book stays one text for both
+ * engines, and Drama 3's prep undoes the spacing; a book cleaned before this needs no re-clean.
+ *
+ * A run is two or more single capital letters, each separated by one space, with no letter or
+ * digit touching either end. A two-letter run of only A and I ("Plan A I think", "PART I A") is
+ * left alone: those two are English words, and no acronym the cleanup spells is made of them.
+ */
+const SPACED_CAPITALS = /(?<![\p{L}\p{N}])\p{Lu}(?: \p{Lu})+(?![\p{L}\p{N}])/gu;
+const WORD_LETTERS = /^[AI] [AI]$/;
+
+export function joinSpacedCapitals(text: string): string {
+  return text.replace(SPACED_CAPITALS, (run) => (WORD_LETTERS.test(run) ? run : run.replace(/ /g, '')));
+}

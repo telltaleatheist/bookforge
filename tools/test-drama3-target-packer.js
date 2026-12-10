@@ -138,5 +138,32 @@ check('a chunk is marked paragraphStart exactly when its text begins a paragraph
   assert.ok(headed.chunks[0].paragraphStart, 'a chunk opening with a heading is a paragraph start');
 });
 
+const caps = require(path.join(REPO, 'dist', 'electron', 'narrator', 'text', 'caps.js'));
+
+check('Drama 3 joins spaced capitals into the acronym they spell; A and I stay words (BF-12)', () => {
+  const cases = [
+    ['The F B I had the file.', 'The FBI had the file.'],
+    ['The S S and the S A marched.', 'The SS and the SA marched.'],
+    ['He joined the N S D A P in nineteen twenty-five.', 'He joined the NSDAP in nineteen twenty-five.'],
+    ['The U S and the U K signed.', 'The US and the UK signed.'],
+    ['J R R Tolkien wrote it.', 'JRR Tolkien wrote it.'],
+    ["The F B I's file, the S S-Obergruppenführer.", "The FBI's file, the SS-Obergruppenführer."],
+    ['[break][heading]The U S A. Then I went.', '[break][heading]The USA. Then I went.'],
+    ['Plan A I think so.', 'Plan A I think so.'],
+    ['PART I A NEW DAWN', 'PART I A NEW DAWN'],
+    ['I said I would, and Vitamin B helped.', 'I said I would, and Vitamin B helped.'],
+  ];
+  for (const [given, want] of cases) assert.strictEqual(caps.joinSpacedCapitals(given), want, given);
+});
+
+check('chunkDocument joins spaced capitals only when asked (Drama 3), never for Higgs', () => {
+  const html = '<html><body><p>The F B I and the S S met. Then they left.</p></body></html>';
+  const base = { cap: 1000, floorChars: 0, sourceKind: packer.EPUB_NATIVE, skipHeadings: false, sentencePerParagraph: false, log: () => undefined };
+  const drama = packer.chunkDocument(0, html, 'd.xhtml', { ...base, targetChars: 550, joinSpacedCapitals: true });
+  const higgs = packer.chunkDocument(0, html, 'd.xhtml', { ...base, floorChars: 120 });
+  assert.ok(drama.texts.join(' ').includes('The FBI and the SS met.'), drama.texts.join(' | '));
+  assert.ok(higgs.texts.join(' ').includes('The F B I and the S S met.'), higgs.texts.join(' | '));
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exitCode = failures.length === 0 ? 0 : 1;

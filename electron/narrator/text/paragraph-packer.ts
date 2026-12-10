@@ -9,7 +9,7 @@
  */
 
 import { PY_REGEX_SPACE, isPySpace, pyLen, pyRegexCollapseSpace, pyRepr, pyRstrip, pySplit, pyStrip } from '../py-compat';
-import { foldCapsRun } from './caps';
+import { foldCapsRun, joinSpacedCapitals } from './caps';
 import { parseSoup, SoupString, SoupTag } from './html/soup';
 import { splitSentences } from './sentences';
 import { smlToken } from './sml';
@@ -776,6 +776,8 @@ export interface ChunkerOptions {
   readonly walls?: ReadonlySet<BlockKind>;
   readonly skipHeadings: boolean;
   readonly sentencePerParagraph: boolean;
+  /** Drama 3: spaced single capitals become the acronym they spell, "F B I" to "FBI" (`joinSpacedCapitals`). */
+  readonly joinSpacedCapitals?: boolean;
   readonly log: Log;
 }
 
@@ -825,6 +827,12 @@ export function chunkDocument(idx: number, html: string, docName: string, option
     log(`[tier 2] PDF-derived source: ${before} blocks -> ${blocks.length} after joining provisional fragments`);
   } else if (sourceKind === PDF_DERIVED) {
     log('[sentence_per_paragraph] tier 2 (joining provisional fragments) NOT run: the rows are the chunks, so nothing may merge two of them.');
+  }
+
+  if (options.joinSpacedCapitals) {
+    // Before packing, so lengths are the text the engine reads, and before the caps fold, so a
+    // joined "FBI" meets the fold's acronym guard rather than three single letters.
+    blocks = blocks.map((b) => ({ ...b, text: joinSpacedCapitals(b.text) }));
   }
 
   if (options.skipHeadings) {
