@@ -434,7 +434,7 @@
       "commercialUse": false,
       "sampleRate": 44100,
       "addedAt": "2026-12-08",
-      "note": "The deathstalker narrator as a fused Fish Audio Drama 3 fine-tune (checkpoint 2100, Owen's pick, 2026-12-08), served by Crucible as `deathstalker-drama3` (Mac first; the PC row says backend_supported false until CRU-56). A NAME AND A LABEL ONLY: its weights, sampling (0.8 / 0.95 / 30), band, pace and 44.1 kHz rate are that server's GET /v1/voices row. If the 2100 vs 2600 ladder picks the other checkpoint, Crucible swaps it under the same id and nothing here changes.",
+      "note": "The deathstalker narrator as a fused Fish Audio Drama 3 fine-tune, served by Crucible as `deathstalker-drama3` on the Mac and the PC. A NAME AND A LABEL ONLY: its checkpoint, weights, sampling, target and max chars, history modes and 44.1 kHz rate are that server's GET /v1/voices row, so Crucible swaps checkpoints under the same id and nothing here changes (2100 from 2026-12-08; 2700 of the 10 h voice by Owen's ruling, 2026-12-09).",
       "_licenseNote": "Fish Audio Community License v1.0, which covers fishaudio/drama-3 and its derivatives (the GGUF Crucible pulls and this fused fine-tune). Research and non-commercial use are free; commercial use is reported as free under US$500,000 annual revenue and licensed from Fish Audio above that or for serving Drama 3 as a TTS service. That threshold is from launch press, not the licence text (crucible pc 1, 2026-12-08; CRU-61 adds licence fields to Crucible voice manifests). commercialUse is false: Owen's use is personal and non-commercial."
     }
   ],
