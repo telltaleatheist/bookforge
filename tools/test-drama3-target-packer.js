@@ -156,13 +156,45 @@ check('Drama 3 joins spaced capitals into the acronym they spell; A and I stay w
   for (const [given, want] of cases) assert.strictEqual(caps.joinSpacedCapitals(given), want, given);
 });
 
-check('chunkDocument joins spaced capitals only when asked (Drama 3), never for Higgs', () => {
-  const html = '<html><body><p>The F B I and the S S met. Then they left.</p></body></html>';
+const d3 = require(path.join(REPO, 'dist', 'electron', 'narrator', 'text', 'drama3-text.js'));
+
+check('Drama 3 folds a spaced dash between words to an unspaced em dash, and nothing else', () => {
+  const cases = [
+    ['Hitler himself - written in fury.', 'Hitler himself\u2014written in fury.'],
+    ['the court \u2013 wary as ever', 'the court\u2014wary as ever'],
+    ['a pause \u2014 then more', 'a pause\u2014then more'],
+    ['"Go," he said - "now."', '"Go," he said\u2014"now."'],
+    ['a well-known Hitler\u2013Stalin pact', 'a well-known Hitler\u2013Stalin pact'],
+    ['- Opening line.', '- Opening line.'],
+    ['ministers\u2014wary', 'ministers\u2014wary'],
+  ];
+  for (const [given, want] of cases) assert.strictEqual(d3.foldSpacedDashes(given), want, given);
+});
+
+check('Drama 3 folds a caps lead-in to sentence case; a whole caps heading keeps Title Case', () => {
+  const cases = [
+    [['DROPPING THE golden cup, he spoke.', false], 'Dropping the golden cup, he spoke.'],
+    [['WHEN I WAS young, the FBI came.', false], 'When I was young, the FBI came.'],
+    [['THE FBI AGENTS came at dawn.', false], 'The FBI agents came at dawn.'],
+    [['"WHY NOT," she said.', false], '"Why not," she said.'],
+    [['The LORD said no.', false], 'The LORD said no.'],
+    [['THE FOUR-YEAR PLAN', true], 'THE FOUR-YEAR PLAN'],
+    [['THE FOUR-YEAR PLAN', false], 'The Four-year Plan'],
+    [['The F B I came - late.', false], 'The FBI came\u2014late.'],
+  ];
+  for (const [[given, heading], want] of cases) assert.strictEqual(d3.drama3Text(given, heading), want, given);
+  // Higgs and Listen keep Title Case lead-ins.
+  assert.strictEqual(caps.foldCapsRun('DROPPING THE golden cup'), 'Dropping The golden cup');
+});
+
+check('chunkDocument applies the Drama 3 text rules only when asked, never for Higgs', () => {
+  const html = '<html><body><h2>THE FOUR-YEAR PLAN</h2><p>DROPPING THE cup, the F B I and the S S met - late. Then they left.</p></body></html>';
   const base = { cap: 1000, floorChars: 0, sourceKind: packer.EPUB_NATIVE, skipHeadings: false, sentencePerParagraph: false, log: () => undefined };
-  const drama = packer.chunkDocument(0, html, 'd.xhtml', { ...base, targetChars: 550, joinSpacedCapitals: true });
-  const higgs = packer.chunkDocument(0, html, 'd.xhtml', { ...base, floorChars: 120 });
-  assert.ok(drama.texts.join(' ').includes('The FBI and the SS met.'), drama.texts.join(' | '));
-  assert.ok(higgs.texts.join(' ').includes('The F B I and the S S met.'), higgs.texts.join(' | '));
+  const drama = packer.chunkDocument(0, html, 'd.xhtml', { ...base, targetChars: 550, drama3Text: true }).texts.join(' | ');
+  const higgs = packer.chunkDocument(0, html, 'd.xhtml', { ...base, floorChars: 120 }).texts.join(' | ');
+  assert.ok(drama.includes('[heading]The Four-year Plan'), drama);
+  assert.ok(drama.includes('Dropping the cup, the FBI and the SS met\u2014late.'), drama);
+  assert.ok(higgs.includes('Dropping The cup, the F B I and the S S met - late.'), higgs);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -23,6 +23,7 @@ import { ISO639 } from './iso639-data';
 import { DEFAULT_FINE_TUNED, DEFAULT_LANGUAGE_CODE, DEFAULT_OUTPUT_FORMAT, UnsupportedLanguage } from './lang';
 import { normalizeText } from './normalize';
 import { DEFAULT_WALLS, SourceKind, chunkDocument } from './paragraph-packer';
+import { DRAMA3_TEXT_RULES } from './drama3-text';
 
 export const HIGGS_V3 = 'higgs-v3';
 /** Fish Audio Drama 3 (2026-12-08): bare speech like Higgs, so the same prep and a gaps file. */
@@ -323,8 +324,8 @@ export async function prepSession(
       engine: options.ttsEngine,
       floor_chars: onePerRow ? 0 : options.floorChars,
       ...(options.targetChars !== undefined && !onePerRow ? { target_chars: options.targetChars } : {}),
-      // Drama 3 reads printed acronyms best (Owen, 2026-12-10, BF-12): spaced capitals are joined.
-      ...(options.ttsEngine === 'drama3' ? { join_spaced_capitals: true } : {}),
+      // Drama 3's text rules (Owen, 2026-12-10; electron/narrator/text/drama3-text.ts), by name.
+      ...(options.ttsEngine === 'drama3' ? { drama3_text: [...DRAMA3_TEXT_RULES] } : {}),
       source_kind: sourceKind,
       walls: [...DEFAULT_WALLS].sort(),
       budget,
@@ -349,7 +350,7 @@ export async function prepSession(
       sourceKind,
       skipHeadings,
       sentencePerParagraph: onePerRow,
-      joinSpacedCapitals: options.ttsEngine === 'drama3',
+      drama3Text: options.ttsEngine === 'drama3',
       log,
     }, log);
     if (!walked) {

@@ -9,7 +9,8 @@
  */
 
 import { PY_REGEX_SPACE, isPySpace, pyLen, pyRegexCollapseSpace, pyRepr, pyRstrip, pySplit, pyStrip } from '../py-compat';
-import { foldCapsRun, joinSpacedCapitals } from './caps';
+import { foldCapsRun } from './caps';
+import { drama3Text } from './drama3-text';
 import { parseSoup, SoupString, SoupTag } from './html/soup';
 import { splitSentences } from './sentences';
 import { smlToken } from './sml';
@@ -776,8 +777,8 @@ export interface ChunkerOptions {
   readonly walls?: ReadonlySet<BlockKind>;
   readonly skipHeadings: boolean;
   readonly sentencePerParagraph: boolean;
-  /** Drama 3: spaced single capitals become the acronym they spell, "F B I" to "FBI" (`joinSpacedCapitals`). */
-  readonly joinSpacedCapitals?: boolean;
+  /** Drama 3: every rule in `DRAMA3_TEXT_RULES` (drama3-text.ts) is applied to each block. */
+  readonly drama3Text?: boolean;
   readonly log: Log;
 }
 
@@ -829,10 +830,11 @@ export function chunkDocument(idx: number, html: string, docName: string, option
     log('[sentence_per_paragraph] tier 2 (joining provisional fragments) NOT run: the rows are the chunks, so nothing may merge two of them.');
   }
 
-  if (options.joinSpacedCapitals) {
-    // Before packing, so lengths are the text the engine reads, and before the caps fold, so a
-    // joined "FBI" meets the fold's acronym guard rather than three single letters.
-    blocks = blocks.map((b) => ({ ...b, text: joinSpacedCapitals(b.text) }));
+  if (options.drama3Text) {
+    // Before packing, so lengths are the text the engine reads, and before the pack's own caps
+    // fold, so a joined "FBI" meets the acronym guard rather than three single letters and a
+    // lead-in is already sentence case (the fold leaves a text that is not opened by caps alone).
+    blocks = blocks.map((b) => ({ ...b, text: drama3Text(b.text, b.kind === HEADING) }));
   }
 
   if (options.skipHeadings) {

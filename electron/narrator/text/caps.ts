@@ -77,12 +77,24 @@ function titleCase(token: string): string {
   return lowered;
 }
 
+/** "I", "I'M", "I'LL": the pronoun stays a capital when a lead-in is folded to sentence case. */
+const PRONOUN_I = /^[^\p{L}]*I(?:['\u2019]\p{L}+)?[^\p{L}]*$/u;
+
+/**
+ * How a LEADING run (caps words opening a longer text) is folded. A whole caps text is a heading
+ * and is always Title Case.
+ *   - 'title': "DROPPING THE golden cup" to "Dropping The golden cup" (Higgs, every Listen read).
+ *   - 'sentence': to "Dropping the golden cup". Drama 3: a Title-Case run at a paragraph start is
+ *     what it reads as a heading (Owen, 2026-12-10: "yes", via finetuning).
+ */
+export type LeadInCase = 'title' | 'sentence';
+
 /**
  * `text` with its leading run of caps words (or all of it) folded, acronyms kept. A run of ONE
  * caps word is folded only when it is the whole text (`INTRODUCTION.`): one caps word at the
  * head of a longer sentence ("I", "A", a shouted word) is left alone.
  */
-export function foldCapsRun(text: string): string {
+export function foldCapsRun(text: string, leadIn: LeadInCase = 'title'): string {
   const tokens = (text || '').split(' ');
   let run = 0;
   while (run < tokens.length && (tokens[run] === '' || isCapsWord(tokens[run]))) run += 1;
@@ -90,7 +102,15 @@ export function foldCapsRun(text: string): string {
   if (capsWords === 0) return text;
   const whole = run === tokens.length;
   if (capsWords < 2 && !whole) return text;
-  const folded = tokens.slice(0, run).map((t) => (!t || isAcronym(t) ? t : titleCase(t)));
+  const sentence = leadIn === 'sentence' && !whole;
+  let seen = false;
+  const folded = tokens.slice(0, run).map((t) => {
+    if (!t) return t;
+    const first = !seen;
+    seen = true;
+    if (isAcronym(t)) return t;
+    return !sentence || first || PRONOUN_I.test(t) ? titleCase(t) : t.toLowerCase();
+  });
   return [...folded, ...tokens.slice(run)].join(' ');
 }
 
