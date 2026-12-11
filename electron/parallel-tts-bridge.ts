@@ -4425,6 +4425,22 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
       await logger.log('INFO', jobId,
         `Crucible render finished: ${outcome.result.rendered} rendered, ${outcome.written} file(s) `
         + `downloaded, ${outcome.result.failed.length} failed (job ${outcome.jobId})`);
+      /*
+       * A RENDER WITH HOLES FAILS THE STEP (crucible/render-holes.ts, Owen
+       * 2026-12-10), with the server's own reasons, so the row stops here instead
+       * of failing later in align or assembly over a missing file. Continue
+       * re-renders only the missing chunks (`crucibleChunksForSession`).
+       */
+      const { unrenderedChunks, renderHolesError } = await import('./crucible/render-holes.js');
+      const missing = await unrenderedChunks(
+        toReadablePath(prep.chaptersDirSentences), chunks.map((c) => c.index));
+      if (missing.length > 0) {
+        const error = renderHolesError(server, outcome.jobId, missing.length, chunks.length, outcome.result.failed);
+        await logger.log('ERROR', jobId, error);
+        writeWorkerLog(`[CRUCIBLE] ${error}`);
+        finish(false, error);
+        return;
+      }
       finish(true);
     } catch (err) {
       if (session.cancelled) {
@@ -4574,7 +4590,13 @@ async function completeAfterWorkers(session: ConversionSession): Promise<void> {
         .map(w => `Worker ${w.id} (sentences ${w.sentenceStart}-${w.sentenceEnd}): ${w.error}`)
         .join('; ');
       console.error(`[PARALLEL-TTS] All workers failed, cannot proceed`);
-      session.completionError = `All workers failed: ${errors}`;
+      // A Crucible render is ONE remote job behind every bookkeeping worker, so
+      // they all carry its one sentence: the card shows it once, as the server
+      // and `startCrucibleGeneration` wrote it.
+      const distinct = [...new Set(failedWorkersList.map((w) => w.error))];
+      session.completionError = distinct.length === 1 && distinct[0]
+        ? distinct[0]
+        : `All workers failed: ${errors}`;
       emitComplete(session, false, undefined, session.completionError);
       activeSessions.delete(session.jobId);
       return;
