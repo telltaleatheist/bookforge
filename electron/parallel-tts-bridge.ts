@@ -4356,12 +4356,22 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
         + `(BookForge voice ${higgsModelForJob(settings).id})`);
       writeWorkerLog(`[CRUCIBLE] ${server}: submitting ${chunks.length} chunk(s) as "${voice}"`);
 
+      // A Drama 3 resume picks up each hole's history where it stopped (BF-15).
+      let seeds: import('./crucible/history-seeds.js').HistorySeed[] = [];
+      if (settings.ttsEngine === 'drama3') {
+        const { planHistorySeeds } = await import('./crucible/history-seeds.js');
+        const rows = await readChapteredChunkTexts(prep);
+        seeds = await planHistorySeeds(
+          chunks.map((c) => c.index), (i) => rows[i]?.text, toReadablePath(prep.chaptersDirSentences));
+      }
+
       const outcome = await runCrucibleRender({
         server,
         renderId: jobId,
         voice,
         language: settings.language,
         chunks,
+        seeds,
         sentencesDir: toReadablePath(prep.chaptersDirSentences),
         onStarted: ({ jobId: crucibleJobId, cancel }) => {
           session.crucibleJobId = crucibleJobId;

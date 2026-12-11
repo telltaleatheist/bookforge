@@ -99,6 +99,7 @@ import {
   crucibleVoiceBand, describeVenueBand, refuseChunksOverVenueCap, renderBandFor,
 } from './voice-band';
 import { forgetChunkGuards, type ChunkGuardSummary } from '../chunk-guard-ledger';
+import { historySeedWire, type HistorySeed } from './history-seeds';
 
 /**
  * The name that lands in the `User-Agent`, so a shared server's log says which
@@ -198,6 +199,8 @@ export async function submitChapteredRender(
     language: string;
     take: number;
     chunks: readonly BookRenderChunk[];
+    /** A resume's history seeds (`history-seeds.ts`); none on a fresh render. */
+    seeds?: readonly HistorySeed[];
   },
 ): Promise<string> {
   const seen = new Set<number>();
@@ -220,6 +223,9 @@ export async function submitChapteredRender(
     }
     return { index: chunk.index, text: chunk.text, chapter: chunk.chapter as number };
   });
+  // `previous` only when there are seeds: a server before 3.11.64 refuses it by name, and a
+  // fresh render has nothing to seed.
+  const seeded = job.seeds && job.seeds.length > 0 ? await historySeedWire(job.seeds) : null;
   return client.submit({
     type: 'tts',
     model: job.voice,
@@ -229,8 +235,9 @@ export async function submitChapteredRender(
       chunks,
       history: DRAMA3_BOOK_HISTORY,
       retake: false,
+      ...(seeded ? { previous: seeded.previous } : {}),
     },
-    inputs: {},
+    inputs: seeded ? seeded.inputs : {},
   });
 }
 
@@ -711,6 +718,8 @@ export interface RunCrucibleRenderOptions {
    * is a smaller book, not a smaller batch.
    */
   readonly chunks: readonly BookRenderChunk[];
+  /** A resume's history seeds, sent only on a chaptered (Drama 3) render (`history-seeds.ts`). */
+  readonly seeds?: readonly HistorySeed[];
   /** `prepInfo.chaptersDirSentences`. Must already exist — prep makes it. */
   readonly sentencesDir: string;
   /**
@@ -897,8 +906,14 @@ export async function runCrucibleRender(
         log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
           + `unguarded (Drama 3 renders each chunk once), ${new Set(options.chunks.map((c) => c.chapter)).size} `
           + `chapter(s) tagged, history "${DRAMA3_BOOK_HISTORY}"`);
+        const seeds = options.seeds ?? [];
+        if (seeds.length > 0) {
+          const gaps = seeds.filter((s) => s.role === 'previous').map((s) => s.before);
+          log(`resuming with history seeds: ${seeds.some((s) => s.role === 'anchor') ? 'the anchor (chunk 0), ' : ''}`
+            + `${gaps.length} gap seed(s)${gaps.length ? ` before chunk(s) ${gaps.slice(0, 12).join(', ')}${gaps.length > 12 ? ', ...' : ''}` : ''}`);
+        }
         jobId = await submitChapteredRender(client, {
-          voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks,
+          voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks, seeds,
         });
       } else {
         const retakeBand = renderBandFor(band);
