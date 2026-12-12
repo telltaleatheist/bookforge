@@ -40,19 +40,19 @@ async function check(name, fn) {
   for (let i = 0; i < 320; i++) if (!renderedSet.includes(i)) job.push(i); // holes 51-159, 213-244, 296-319
   try {
     await check('a resume seeds the anchor (chunk 0) and the take before each gap start', async () => {
-      const seeds = await seedsMod.planHistorySeeds(job, text, dir);
+      const seeds = await seedsMod.planHistorySeeds(job, text, dir, 'anchor+previous');
       assert.deepStrictEqual(seeds.map((s) => [s.role, s.before, s.from]),
         [['anchor', undefined, 0], ['previous', 51, 50], ['previous', 213, 212], ['previous', 296, 295]]);
       assert.strictEqual(seeds[1].text, 'Chunk 50 text.');
     });
 
     await check('a fresh render (the job starts the book, no gaps) has no seeds', async () => {
-      assert.deepStrictEqual(await seedsMod.planHistorySeeds([0, 1, 2, 3], text, dir), []);
+      assert.deepStrictEqual(await seedsMod.planHistorySeeds([0, 1, 2, 3], text, dir, 'anchor+previous'), []);
     });
 
     await check('a gap whose preceding chunk has no audio or no text is not seeded', async () => {
       fs.writeFileSync(path.join(dir, '600.flac'), Buffer.alloc(10)); // truncated
-      const seeds = await seedsMod.planHistorySeeds([601, 701], (i) => (i === 700 ? '' : text(i)), dir);
+      const seeds = await seedsMod.planHistorySeeds([601, 701], (i) => (i === 700 ? '' : text(i)), dir, 'anchor+previous');
       assert.deepStrictEqual(seeds.map((s) => s.role), ['anchor'], JSON.stringify(seeds));
     });
 
@@ -60,8 +60,8 @@ async function check(name, fn) {
       let sent = null;
       const client = { submit: async (req) => { sent = req; return 'job-1'; } };
       const chunks = [51, 52, 213].map((index) => ({ index, text: text(index), chapter: 1 }));
-      const seeds = await seedsMod.planHistorySeeds(chunks.map((c) => c.index), text, dir);
-      await render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, chunks, seeds });
+      const seeds = await seedsMod.planHistorySeeds(chunks.map((c) => c.index), text, dir, 'anchor+previous');
+      await render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, history: 'anchor+previous', chunks, seeds });
       assert.deepStrictEqual(sent.params.previous, [
         { role: 'anchor', text: 'Chunk 0 text.', input: 'seed-anchor' },
         { role: 'previous', before: 51, text: 'Chunk 50 text.', input: 'seed-51' },
@@ -71,13 +71,31 @@ async function check(name, fn) {
       assert.ok(sent.inputs['seed-51'].inline.length === 2048 && sent.inputs['seed-51'].inline[0] === 50 % 251);
       assert.ok(sent.params.chunks.every((c) => c.chapter === 1), 'chapter stays on every chunk');
       assert.ok(!('width' in sent.params), 'no width is sent');
-      await render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, chunks });
+      await render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, history: 'anchor+previous', chunks });
       assert.ok(!('previous' in sent.params), 'a fresh render must not send previous');
       assert.deepStrictEqual(sent.inputs, {});
+    });
+
+    await check('history decides the seeds: "previous" seeds no anchor, "none" seeds nothing (BF-17)', async () => {
+      const previous = await seedsMod.planHistorySeeds(job, text, dir, 'previous');
+      assert.deepStrictEqual(previous.map((s) => [s.role, s.before]), [['previous', 51], ['previous', 213], ['previous', 296]]);
+      assert.deepStrictEqual(await seedsMod.planHistorySeeds(job, text, dir, 'none'), []);
+    });
+
+    await check('the chosen history is sent as stated, "none" included; an unstated one is refused (BF-17)', async () => {
+      let sent = null;
+      const client = { submit: async (req) => { sent = req; return 'job-2'; } };
+      const chunks = [{ index: 1, text: text(1), chapter: 0 }];
+      for (const history of ['none', 'previous', 'anchor+previous']) {
+        await render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, history, chunks });
+        assert.strictEqual(sent.params.history, history);
+      }
+      await assert.rejects(render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, chunks }),
+        /crucible_history_unstated/);
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(process.env.BOOKFORGE_USERDATA_DIR, { recursive: true, force: true });
   }
-  console.log(`test-crucible-history-seeds: ${passed}/4 passed`);
+  console.log(`test-crucible-history-seeds: ${passed}/6 passed`);
 })();

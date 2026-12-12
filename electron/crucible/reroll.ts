@@ -405,15 +405,17 @@ export async function runCrucibleReroll(
     let jobId: string;
     try {
       // eslint-disable-next-line no-await-in-loop -- takes are serial: one exclusive lane at a time
-      // A DRAMA 3 RE-ROLL GIVES EACH SENTENCE A CHAPTER OF ITS OWN, so none is rendered with another's
-      // audio as its history: these are scattered sentences, and the voice's history would otherwise run
-      // from one to the next. The right history is the book's own previous take (BF-11, resume seeds).
+      // A DRAMA 3 RE-ROLL RENDERS EACH SENTENCE ON ITS OWN (history "none", and a chapter of its own):
+      // these are scattered sentences, and history would otherwise run from one to the next. Until
+      // 2026-12-11 this sent anchor+previous with one chapter per sentence, which renders the same.
+      // Hearing the book's own takes around it would be resume seeds (history-seeds.ts) per sentence.
       // `retakeBand` is null exactly for such a voice (above), which is what lets the guarded arm below take it as given.
       jobId = retakeBand === null
         ? await submitChapteredRender(client, {
           voice,
           language: options.language.trim(),
           take: rung,
+          history: 'none',
           chunks: options.chunks.map((chunk) => ({ index: chunk.index, text: chunk.text, chapter: chunk.index })),
         })
         : await client.render({

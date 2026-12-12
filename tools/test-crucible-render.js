@@ -1384,20 +1384,20 @@ async function drama3Checks() {
   try {
     await render.runCrucibleRender({
       server, renderId: 'test-drama3', voice: 'deathstalker-drama3', language: 'en',
-      chunks: chaptered, sentencesDir: freshSentencesDir(),
+      chunks: chaptered, sentencesDir: freshSentencesDir(), history: 'none',
     });
   } finally {
     await fake.close();
   }
 
-  await check('a Drama 3 render sends each chunk WITH its chapter, and turns history on itself', () => {
+  await check('a Drama 3 render sends each chunk WITH its chapter, and states the run\'s history ("none" too)', () => {
     assert.strictEqual(fake.state.submitted.length, 1);
     const body = fake.state.submitted[0];
     assert.strictEqual(body.type, 'tts');
     assert.strictEqual(body.model, 'deathstalker-drama3');
     assert.deepStrictEqual(body.params.chunks, chaptered, 'the chapters did not reach the server');
-    // Crucible makes history off unless the job turns it on (Owen, 2026-12-09), so BookForge must state it.
-    assert.strictEqual(body.params.history, 'anchor+previous', 'a Drama 3 render left history unstated, so it would render plain');
+    // The run's choice (BF-17), stated even when Off: an absent one is the server's own default.
+    assert.strictEqual(body.params.history, 'none', 'a Drama 3 render did not send the run\'s history as stated');
     assert.ok(!('previous' in body.params), 'a fresh render carries no resume seeds');
     // Unguarded (Owen, 2026-12-08: "lets disable it for drama for now"): one render per chunk, no band.
     assert.strictEqual(body.params.retake, false, 'a Drama 3 render asked for the retake checks');
@@ -1410,7 +1410,7 @@ async function drama3Checks() {
   try {
     await render.runCrucibleRender({
       server: server2, renderId: 'test-drama3-nochapter', voice: 'deathstalker-drama3', language: 'en',
-      chunks: CHUNKS, sentencesDir: freshSentencesDir(),
+      chunks: CHUNKS, sentencesDir: freshSentencesDir(), history: 'anchor+previous',
     });
   } catch (err) {
     thrown = err;
@@ -1445,7 +1445,7 @@ async function drama3Checks() {
     try {
       await render.runCrucibleRender({
         server: server4, renderId: 'test-drama3-unmeasured', voice: 'deathstalker-drama3', language: 'en',
-        chunks: chaptered, sentencesDir: freshSentencesDir(),
+        chunks: chaptered, sentencesDir: freshSentencesDir(), history: 'none',
       });
     } finally {
       await fake4.close();

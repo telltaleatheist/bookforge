@@ -1,4 +1,5 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
+import { DEFAULT_DRAMA3_HISTORY, type Drama3History } from '@shared/tts/drama3-history';
 import { ElectronService } from './electron.service';
 import {
   AIConfig,
@@ -60,6 +61,8 @@ export interface PipelineDefaults {
    */
   ttsVoice: string;
   ttsSpeed: number;
+  /** Drama 3 chunk history, the narration dialog's last choice (BF-17, @shared/tts/drama3-history). */
+  drama3History: Drama3History;
   /** Assembly output: false = audiobook (M4B), true = video. */
   generateVideo: boolean;
   /** RVC voice enhancement: re-render finished narration through an RVC model. */
@@ -132,6 +135,8 @@ export const DEFAULT_PIPELINE_DEFAULTS: PipelineDefaults = {
   ttsEngine: 'higgs',
   ttsVoice: 'default',
   ttsSpeed: 1.0,
+  // Owen's pick when the choice arrived (2026-12-11): Off.
+  drama3History: DEFAULT_DRAMA3_HISTORY,
   generateVideo: false,
   rvcEnhancementEnabled: false,
   rvcEnhancementVoiceId: '',

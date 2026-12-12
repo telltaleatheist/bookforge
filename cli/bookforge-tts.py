@@ -489,6 +489,8 @@ def cmd_tts(args):
     # The batch adapter defaults to orpheus; naming it is what lets --engine higgs
     # reach the bridge.
     cmd += ["--engine", args.engine]
+    if args.drama3_history:
+        cmd += ["--drama3-history", args.drama3_history]
     if input_path:
         cmd += ["--input", input_path]
     if args.text:
@@ -697,6 +699,8 @@ def _audiobook_spawn(args, assemble_only):
                  "it means nothing without --as-new-version")
         _require(bool(args.voice), "--voice <id> is required for --audiobook")
         cmd += ["--engine", args.engine, "--voice", args.voice]
+        if args.drama3_history:
+            cmd += ["--drama3-history", args.drama3_history]
         override = _higgs_override(args, door="audiobook")
         if override:
             cmd += ["--higgs-override", json.dumps(override, sort_keys=True)]
@@ -1998,7 +2002,7 @@ the book the app ships.""",
             "--min-p", "--top-k", "--rep-penalty", "--safe-band", "--max-chars",
             "--batch-width", "--mem-budget-gb", "--as-chunks", "--max-chunks",
             "--keep-sentences", "--keep-session", "--skip-text-cleanup",
-            "--conda-env", "--crucible-server",
+            "--conda-env", "--crucible-server", "--drama3-history",
         ],
         "refuses": [
             ("--mode", "'streaming' drove the DELETED 8766 speak relay; speech for an "
@@ -2048,7 +2052,7 @@ its canonical project location, so there is no --out. It RESUMES by default —
             "--tier", "--sentence-gap", "--temperature", "--top-p", "--min-p", "--top-k",
             "--rep-penalty", "--safe-band", "--max-chars", "--batch-width", "--mem-budget-gb",
             "--fresh", "--skip-text-cleanup", "--keep-session", "--de-ring", "--assembly-gap",
-            "--final-denoise", "--no-final-denoise", "--conda-env",
+            "--final-denoise", "--no-final-denoise", "--conda-env", "--drama3-history",
         ],
         "refuses": [
             ("--max-chunks", "a capped book is not an audiobook: it would be filed in the "
@@ -3011,6 +3015,13 @@ def _flag_registry():
                    metavar="NAME")
     p.add_argument("--voice", help="voice id (a BookForge models.json id / model folder)",
                    metavar="ID")
+    p.add_argument("--drama3-history", dest="drama3_history",
+                   choices=["none", "previous", "anchor+previous"],
+                   help="--engine drama3 only: what each chunk hears of the book while it renders, "
+                        "the narration dialog's History (BF-17). none = every chunk on its own "
+                        "(the default, as in the dialog), previous = the chunk before, "
+                        "anchor+previous = also the book's anchor take. Refused on any other engine.",
+                   metavar="MODE")
     p.add_argument("--voice-token", dest="voice_token", help="prompt token override (tts mode only)",
                    metavar="TOKEN")
     p.add_argument("--model-dir", dest="model_dir",

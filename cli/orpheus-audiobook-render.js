@@ -357,6 +357,21 @@ async function main() {
     speed: 1.0,
     enableTextSplitting: false,
   };
+  // --drama3-history: the narration dialog's History (BF-17), Drama 3 only. Unstated is Off, the
+  // dialog's default for a person who has not chosen; every Drama 3 render states one.
+  {
+    const stated = args['drama3-history'];
+    if (stated !== undefined && stated !== true && engine !== 'drama3') {
+      throw new Error(`--drama3-history is a Drama 3 setting, and this render uses --engine ${engine}.`);
+    }
+    if (engine === 'drama3') {
+      const history = stated === undefined ? 'none' : stated;
+      if (!['none', 'previous', 'anchor+previous'].includes(history)) {
+        throw new Error(`--drama3-history must be none, previous or anchor+previous, got: ${history}`);
+      }
+      settings.drama3History = history;
+    }
+  }
   if (args['model-dir']) {
     // Step 8 (2026-11-05): --model-dir named an ORPHEUS model directory, and Orpheus is retired. A Higgs
     // checkpoint under test borrows a catalog voice's certificate and rides --checkpoint-dir.

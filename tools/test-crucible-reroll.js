@@ -643,7 +643,8 @@ async function drama3Reroll() {
       assert.strictEqual(body.model, 'deathstalker-drama3');
       assert.strictEqual(body.params.take, k + 1);
       assert.deepStrictEqual(body.params.chunks.map((c) => c.chapter), body.params.chunks.map((c) => c.index));
-      assert.strictEqual(body.params.history, 'anchor+previous', 'a Drama 3 candidate left history unstated');
+      // Each sentence renders on its own (BF-17): scattered sentences hear nothing of each other.
+      assert.strictEqual(body.params.history, 'none', 'a Drama 3 candidate must state history "none"');
       assert.strictEqual(body.params.retake, false, 'a Drama 3 candidate asked for the retake checks');
       assert.ok(!('band' in body.params), 'a Drama 3 candidate stated a pace band');
     });

@@ -19,6 +19,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { RESUME_MIN_BYTES } from '../render-carryover';
+import { hearsAnchor, hearsPrevious, type Drama3History } from '../../shared/tts/drama3-history';
 
 export interface HistorySeed {
   readonly role: 'anchor' | 'previous';
@@ -42,18 +43,20 @@ async function rendered(file: string): Promise<boolean> {
 }
 
 /**
- * The seeds a job of `jobIndices` needs: the anchor when chunk 0 is not in the job and has audio,
- * and one previous seed per gap start whose preceding chunk has audio. A chunk with no text or no
- * audio is not seeded (Crucible primes that lane without it). An empty list when the job starts
- * the book and has no gaps, i.e. a fresh render.
+ * The seeds a job of `jobIndices` needs under `history` (BF-17): for a mode that hears the anchor,
+ * the anchor when chunk 0 is not in the job and has audio; for a mode that hears the chunk before,
+ * one previous seed per gap start whose preceding chunk has audio. A chunk with no text or no audio
+ * is not seeded (Crucible primes that lane without it). Empty for history "none", and for a job
+ * that starts the book and has no gaps, i.e. a fresh render.
  */
 export async function planHistorySeeds(
   jobIndices: readonly number[],
   textOf: (index: number) => string | undefined,
   sentencesDir: string,
+  history: Drama3History,
 ): Promise<HistorySeed[]> {
   const inJob = new Set(jobIndices);
-  if (inJob.size === 0) return [];
+  if (inJob.size === 0 || !hearsPrevious(history)) return [];
   const seeds: HistorySeed[] = [];
   const seedOf = async (from: number, role: HistorySeed['role'], before?: number): Promise<void> => {
     const text = textOf(from);
@@ -61,7 +64,7 @@ export async function planHistorySeeds(
     if (!text || !text.trim() || !(await rendered(audioPath))) return;
     seeds.push({ role, ...(before !== undefined ? { before } : {}), from, text, audioPath });
   };
-  if (!inJob.has(ANCHOR_CHUNK)) await seedOf(ANCHOR_CHUNK, 'anchor');
+  if (hearsAnchor(history) && !inJob.has(ANCHOR_CHUNK)) await seedOf(ANCHOR_CHUNK, 'anchor');
   for (const index of [...inJob].sort((a, b) => a - b)) {
     if (index > 0 && !inJob.has(index - 1)) await seedOf(index - 1, 'previous', index);
   }

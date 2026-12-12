@@ -412,6 +412,24 @@ test('AN ENGINE THIS BUILD CANNOT RENDER is refused before anything is queued', 
     () => buildNarrationSteps(BOOK, settings({ ttsEngine: 'nosuchengine' }), stages()),
     /Unknown TTS engine "nosuchengine"/);
 });
+// ── Drama 3 chunk history (BF-17) ──────────────────────────────────────────
+
+test('DRAMA 3 HISTORY: the run\'s choice rides the tts step, "none" included', () => {
+  for (const history of ['none', 'previous', 'anchor+previous']) {
+    const steps = buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3', drama3History: history }), stages());
+    const tts = steps.find((s) => s.type === 'tts-conversion');
+    assert.strictEqual(tts.config.drama3History, history);
+  }
+});
+
+test('DRAMA 3 HISTORY: a Drama 3 run that states none is refused by name; a Higgs run never carries one', () => {
+  assert.throws(() => buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3' }), stages()),
+    /A Drama 3 run must say what each chunk hears/);
+  assert.throws(() => buildNarrationSteps(BOOK, settings({ drama3History: 'none' }), stages()),
+    /Chunk history is a Drama 3 setting/);
+  const higgs = buildNarrationSteps(BOOK, settings(), stages()).find((s) => s.type === 'tts-conversion');
+  assert.ok(!('drama3History' in higgs.config));
+});
 
 // ── run ─────────────────────────────────────────────────────────────────────
 

@@ -155,6 +155,8 @@ interface TtsConfig {
   ttsEngine: string;
   fineTuned: string;
   speed: number;
+  /** Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts). */
+  drama3History?: string;
   enableTextSplitting: boolean;
   outputFilename?: string;
   outputDir?: string;
@@ -393,6 +395,7 @@ export const ttsConversionStep: StepModule = {
         ttsEngine: config.ttsEngine,
         fineTuned: config.fineTuned,
         speed: config.speed,
+        ...(config.drama3History === undefined ? {} : { drama3History: config.drama3History }),
         enableTextSplitting: config.enableTextSplitting,
         sentencePerParagraph: config.sentencePerParagraph,
         skipHeadings: config.skipHeadings,

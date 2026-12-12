@@ -100,6 +100,7 @@ import {
 } from './voice-band';
 import { forgetChunkGuards, type ChunkGuardSummary } from '../chunk-guard-ledger';
 import { historySeedWire, type HistorySeed } from './history-seeds';
+import { DRAMA3_HISTORIES, isDrama3History, type Drama3History } from '../../shared/tts/drama3-history';
 
 /**
  * The name that lands in the `User-Agent`, so a shared server's log says which
@@ -192,7 +193,12 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
  * this module's. Every chunk must name its chapter: a chunk without one would join an unnamed chapter
  * of its own on the server, and history would run across it.
  */
-export const DRAMA3_BOOK_HISTORY = 'anchor+previous';
+/*
+ * THE BOOK'S HISTORY IS THE RUN'S CHOICE SINCE 2026-12-11 (BF-17). Owen: "i think it sounds
+ * significantly better with no history or anchor... add that them as an option in the drama 3
+ * narrate settings". It is stated on every job, "none" included, because an absent history is the
+ * machine's own `[tts.drama3] history` and not anybody's choice.
+ */
 
 export async function submitChapteredRender(
   client: Awaited<ReturnType<typeof crucibleClientFor>>,
@@ -200,11 +206,18 @@ export async function submitChapteredRender(
     voice: string;
     language: string;
     take: number;
+    /** What each chunk hears of the book: shared/tts/drama3-history.ts. Always sent. */
+    history: Drama3History;
     chunks: readonly BookRenderChunk[];
     /** A resume's history seeds (`history-seeds.ts`); none on a fresh render. */
     seeds?: readonly HistorySeed[];
   },
 ): Promise<string> {
+  if (!isDrama3History(job.history)) {
+    throw new CrucibleRenderRefused('crucible_history_unstated',
+      `a Drama 3 render must state its history (${DRAMA3_HISTORIES.join(', ')}), got ${JSON.stringify(job.history)}; `
+      + 'an absent one would be the server\'s own default rather than the run\'s choice.');
+  }
   const seen = new Set<number>();
   const chunks = job.chunks.map((chunk, at) => {
     if (!Number.isInteger(chunk.chapter) || (chunk.chapter as number) < 0) {
@@ -235,7 +248,7 @@ export async function submitChapteredRender(
       language: job.language,
       take: job.take,
       chunks,
-      history: DRAMA3_BOOK_HISTORY,
+      history: job.history,
       retake: false,
       ...(seeded ? { previous: seeded.previous } : {}),
     },
@@ -722,6 +735,8 @@ export interface RunCrucibleRenderOptions {
   readonly chunks: readonly BookRenderChunk[];
   /** A resume's history seeds, sent only on a chaptered (Drama 3) render (`history-seeds.ts`). */
   readonly seeds?: readonly HistorySeed[];
+  /** A chaptered (Drama 3) render's history: required there, unread otherwise (BF-17). */
+  readonly history?: Drama3History;
   /** `prepInfo.chaptersDirSentences`. Must already exist — prep makes it. */
   readonly sentencesDir: string;
   /**
@@ -907,7 +922,7 @@ export async function runCrucibleRender(
       if (rendersByChapter(row)) {
         log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
           + `unguarded (Drama 3 renders each chunk once), ${new Set(options.chunks.map((c) => c.chapter)).size} `
-          + `chapter(s) tagged, history "${DRAMA3_BOOK_HISTORY}"`);
+          + `chapter(s) tagged, history "${options.history}"`);
         const seeds = options.seeds ?? [];
         if (seeds.length > 0) {
           const gaps = seeds.filter((s) => s.role === 'previous').map((s) => s.before);
@@ -915,7 +930,8 @@ export async function runCrucibleRender(
             + `${gaps.length} gap seed(s)${gaps.length ? ` before chunk(s) ${gaps.slice(0, 12).join(', ')}${gaps.length > 12 ? ', ...' : ''}` : ''}`);
         }
         jobId = await submitChapteredRender(client, {
-          voice, language, take: CRUCIBLE_RENDER_TAKE, chunks: options.chunks, seeds,
+          voice, language, take: CRUCIBLE_RENDER_TAKE, history: options.history as Drama3History,
+          chunks: options.chunks, seeds,
         });
       } else {
         const retakeBand = renderBandFor(band);

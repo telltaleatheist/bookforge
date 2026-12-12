@@ -128,6 +128,9 @@ import {
 } from '../../../../core/models/tts-engine-registry';
 import type { NarrationEntryContext } from '../../services/narration-dialog.service';
 import type { TTSEngine } from '@shared/tts/engine-caps';
+import {
+  DEFAULT_DRAMA3_HISTORY, DRAMA3_HISTORIES, DRAMA3_HISTORY_LABELS, isDrama3History, type Drama3History,
+} from '@shared/tts/drama3-history';
 import { voiceOffer, refuseVoiceChoice, offerCarries } from '@shared/tts/voice-choice';
 import { DEFAULT_CHAPTER_GAP, MAX_CHAPTER_GAP } from '@shared/audio/chapter-gap';
 
@@ -398,6 +401,25 @@ function fileName(fullPath: string): string {
                   </p>
                 }
               </div>
+
+              <!--
+                DRAMA 3 CHUNK HISTORY (BF-17). Owen, 2026-12-11: "i think it sounds
+                significantly better with no history or anchor... add that them as an
+                option in the drama 3 narrate settings". Stated on every Drama 3 job,
+                Off included: an unstated one is the server's own default.
+              -->
+              @if (engine() === 'drama3') {
+                <div class="nm-field">
+                  <label class="nm-label">History</label>
+                  <desktop-select
+                    [options]="drama3HistoryOptions"
+                    [disabled]="!narrate()"
+                    [ngModel]="drama3History()"
+                    (ngModelChange)="drama3History.set($event)"
+                  />
+                  <p class="nm-hint">What each chunk hears of the book while it renders. Off renders every chunk on its own, and fastest.</p>
+                </div>
+              }
 
               <div class="nm-field">
                 <label class="nm-label">Speed: {{ speed() }}&times;</label>
@@ -1048,6 +1070,10 @@ export class NarrationModalComponent {
    */
   private readonly voiceChosen = signal(false);
   readonly speed = signal(this.defaults.ttsSpeed);
+  /** Drama 3 only: what each chunk hears of the book (BF-17). A saved value that is not a mode is Off. */
+  readonly drama3History = signal<Drama3History>(
+    isDrama3History(this.defaults.drama3History) ? this.defaults.drama3History : DEFAULT_DRAMA3_HISTORY);
+  readonly drama3HistoryOptions = DRAMA3_HISTORIES.map((value) => ({ value, label: DRAMA3_HISTORY_LABELS[value] }));
   /*
    * ONE, ALWAYS, AND NO LONGER A CONTROL — see the Reading tab's comment where
    * the slider was. The render's batch width belongs to the machine holding the
@@ -1888,6 +1914,7 @@ export class NarrationModalComponent {
       ttsEngine: this.engine(),
       ttsVoice: this.voice(),
       ttsSpeed: this.speed(),
+      drama3History: this.drama3History(),
       rvcEnhancementEnabled: this.rvcEnabled(),
       rvcEnhancementVoiceId: this.rvcVoiceId(),
     });
@@ -2022,6 +2049,8 @@ export class NarrationModalComponent {
         ttsEngine: this.engine(),
         voice: this.voice(),
         speed: this.speed(),
+        // Drama 3 only, and always stated there (BF-17).
+        ...(this.engine() === 'drama3' ? { drama3History: this.drama3History() } : {}),
         // ONE, ALWAYS — the slider that set it went on 2026-09-19 (see `workers`).
         workers: this.workers(),
         // Non-null by `refusal()`, which `submitDisabled` gates on: a run with

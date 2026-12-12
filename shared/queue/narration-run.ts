@@ -51,6 +51,7 @@
  */
 
 import type { ArtifactRef, FoundryJobLineage } from './engine-types';
+import { DRAMA3_HISTORIES, isDrama3History, type Drama3History } from '../tts/drama3-history';
 import { assertRunnableTtsEngine } from '../tts/engine-caps';
 
 /** The RVC pass, when the user asked for one. */
@@ -232,6 +233,12 @@ export interface NarrationRunSettings {
    */
   readonly speed: number;
   readonly workers: number;
+  /**
+   * DRAMA 3 ONLY: what each chunk hears of the book while it renders (BF-17,
+   * `shared/tts/drama3-history.ts`). Required for a drama3 run and refused on any
+   * other, so a Drama 3 render never falls to the server's own default.
+   */
+  readonly drama3History?: Drama3History;
   /** The library's audiobooks folder — where the finished M4B is filed. */
   readonly outputDir: string;
   /**
@@ -417,6 +424,8 @@ export interface NarrationTtsConfig {
   readonly outputDir: string;
   readonly skipAssembly: boolean;
   readonly finalDenoise: boolean;
+  /** Drama 3 only — see {@link NarrationRunSettings.drama3History}. */
+  readonly drama3History?: Drama3History;
   readonly startFresh: boolean;
   /**
    * The user's answer about the cleanup, carried all the way to the door.
@@ -651,6 +660,14 @@ export function requireNarrationRun(
    * the same refusal the render door raises, one composition earlier.
    */
   assertRunnableTtsEngine(settings.ttsEngine);
+  if (settings.ttsEngine === 'drama3' && !isDrama3History(settings.drama3History)) {
+    throw new Error(
+      `A Drama 3 run must say what each chunk hears of the book (history: ${DRAMA3_HISTORIES.join(', ')}); `
+      + `it said ${JSON.stringify(settings.drama3History)}. Choose History in the narration settings.`);
+  }
+  if (settings.ttsEngine !== 'drama3' && settings.drama3History !== undefined) {
+    throw new Error(`Chunk history is a Drama 3 setting, and this run narrates with ${settings.ttsEngine}.`);
+  }
   // Checked at RUNTIME as well as in the types, because one caller is an IPC
   // door (main's `bookforge.narrate`, ordered from the hosted Foundry window)
   // and a field that arrived as undefined there would reach the render door as
@@ -806,6 +823,7 @@ export function narrationTtsStep(
       ttsEngine: settings.ttsEngine,
       fineTuned: settings.voice,
       speed: settings.speed,
+      ...(settings.drama3History === undefined ? {} : { drama3History: settings.drama3History }),
       enableTextSplitting: true,
       useParallel: true,
       parallelMode: 'sentences',

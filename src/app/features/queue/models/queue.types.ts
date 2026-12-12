@@ -372,6 +372,8 @@ export interface TtsConversionConfig {
   ttsEngine: string;        // e.g., 'xtts'
   fineTuned: string;        // voice model e.g., 'ScarlettJohansson'
   speed: number;
+  /** Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts). */
+  drama3History?: string;
   enableTextSplitting: boolean;
   outputFilename?: string;
   outputDir?: string;       // Custom output directory (empty = default)
