@@ -436,6 +436,19 @@
       "addedAt": "2026-12-08",
       "note": "The deathstalker narrator as a fused Fish Audio Drama 3 fine-tune, served by Crucible as `deathstalker-drama3` on the Mac and the PC. A NAME AND A LABEL ONLY: its checkpoint, weights, sampling, target and max chars, history modes and 44.1 kHz rate are that server's GET /v1/voices row, so Crucible swaps checkpoints under the same id and nothing here changes (2100 from 2026-12-08; 2700 of the 10 h voice by Owen's ruling, 2026-12-09).",
       "_licenseNote": "Fish Audio Community License v1.0, which covers fishaudio/drama-3 and its derivatives (the GGUF Crucible pulls and this fused fine-tune). Research and non-commercial use are free; commercial use is reported as free under US$500,000 annual revenue and licensed from Fish Audio above that or for serving Drama 3 as a TTS service. That threshold is from launch press, not the licence text (crucible pc 1, 2026-12-08; CRU-61 adds licence fields to Crucible voice manifests). commercialUse is false: Owen's use is personal and non-commercial."
+    },
+    {
+      "id": "owen-audiobook-drama3",
+      "label": "Owen Morgan (audiobook, Drama 3)",
+      "kind": "checkpoint",
+      "engine": "drama3",
+      "engineVersion": "drama3",
+      "voice": {},
+      "license": "fish-audio-community-license-1.0",
+      "commercialUse": false,
+      "sampleRate": 44100,
+      "addedAt": "2026-12-11",
+      "note": "Owen's audiobook narrator as a Fish Audio Drama 3 voice, served by Crucible as `owen-audiobook-drama3` (an adapter over drama3-zeroshot, on the PC only as of 2026-12-11). A NAME AND A LABEL ONLY, like deathstalker-drama3: weights, sampling, target and max chars are that server's GET /v1/voices row. Added this way as a stopgap (Owen, 2026-12-11) until BF-16 lists Crucible's voices directly."
     }
   ],
   "_checkpointShapeComment": "A CHECKPOINT VOICE NAMES ITS MERGED DIRECTORY ONCE PER ARM: `voice.checkpoint: { \"wsl\": \"<absolute guest path>\", \"darwin\": \"<path relative to the app's userData>\" }`. The single `voice.checkpointDir` string it replaced (retired 2026-09-05) is REFUSED by name if it reappears - one string can only be one machine's path, and it was the WSL guest's, so a Mac render was handed a /home/<user>/... directory that does not exist there. A MISSING ARM MEANS NOT LOADABLE THERE - never the other arm's path, never a search of the disk: `listRenderableHiggsModels()` and `resolveHiggsModel()` are arm-aware, so the narration dropdown and Listen show a checkpoint voice as loadable only on a machine the catalog stages it for.",

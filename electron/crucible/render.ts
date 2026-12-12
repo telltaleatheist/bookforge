@@ -166,6 +166,8 @@ export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>>
   // Which checkpoint serves it is Crucible's: 2100 (Owen's pick, 2026-12-08), then
   // 2700 of the 10 h voice (Owen's ruling, 2026-12-09; PC on Crucible 3.11.53).
   'deathstalker-drama3': 'deathstalker-drama3',
+  // Owen's audiobook voice on Drama 3, PC only (2026-12-11). A stopgap entry: BF-16 lists Crucible's voices directly.
+  'owen-audiobook-drama3': 'owen-audiobook-drama3',
 };
 
 /**
