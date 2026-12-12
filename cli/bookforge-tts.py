@@ -3016,11 +3016,13 @@ def _flag_registry():
     p.add_argument("--voice", help="voice id (a BookForge models.json id / model folder)",
                    metavar="ID")
     p.add_argument("--drama3-history", dest="drama3_history",
-                   choices=["none", "previous", "anchor+previous"],
-                   help="--engine drama3 only: what each chunk hears of the book while it renders, "
-                        "the narration dialog's History (BF-17). none = every chunk on its own "
-                        "(the default, as in the dialog), previous = the chunk before, "
-                        "anchor+previous = also the book's anchor take. Refused on any other engine.",
+                   choices=["auto", "none", "anchor", "previous", "anchor+previous"],
+                   help="--engine drama3 only: what each chunk hears while it renders, the narration "
+                        "dialog's History (BF-17). auto (the default, as in the dialog) = the voice's "
+                        "anchor clip when the rendering server has one, else none; none = every chunk "
+                        "on its own; anchor = the voice's stored anchor clip; previous = the chunk "
+                        "before; anchor+previous = the book's anchor take and the chunk before. "
+                        "Refused on any other engine.",
                    metavar="MODE")
     p.add_argument("--voice-token", dest="voice_token", help="prompt token override (tts mode only)",
                    metavar="TOKEN")

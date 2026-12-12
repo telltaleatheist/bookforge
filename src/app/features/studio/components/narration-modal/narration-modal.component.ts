@@ -129,7 +129,8 @@ import {
 import type { NarrationEntryContext } from '../../services/narration-dialog.service';
 import type { TTSEngine } from '@shared/tts/engine-caps';
 import {
-  DEFAULT_DRAMA3_HISTORY, DRAMA3_HISTORIES, DRAMA3_HISTORY_LABELS, isDrama3History, type Drama3History,
+  DEFAULT_DRAMA3_HISTORY_CHOICE, DRAMA3_HISTORY_CHOICES, DRAMA3_HISTORY_LABELS, isDrama3HistoryChoice,
+  type Drama3HistoryChoice,
 } from '@shared/tts/drama3-history';
 import { voiceOffer, refuseVoiceChoice, offerCarries } from '@shared/tts/voice-choice';
 import { DEFAULT_CHAPTER_GAP, MAX_CHAPTER_GAP } from '@shared/audio/chapter-gap';
@@ -417,7 +418,7 @@ function fileName(fullPath: string): string {
                     [ngModel]="drama3History()"
                     (ngModelChange)="drama3History.set($event)"
                   />
-                  <p class="nm-hint">What each chunk hears of the book while it renders. Off renders every chunk on its own, and fastest.</p>
+                  <p class="nm-hint">What each chunk hears while it renders. Automatic uses the voice's anchor clip (a real recording of the narrator) on the server that renders, or Off when that server has none.</p>
                 </div>
               }
 
@@ -1070,10 +1071,11 @@ export class NarrationModalComponent {
    */
   private readonly voiceChosen = signal(false);
   readonly speed = signal(this.defaults.ttsSpeed);
-  /** Drama 3 only: what each chunk hears of the book (BF-17). A saved value that is not a mode is Off. */
-  readonly drama3History = signal<Drama3History>(
-    isDrama3History(this.defaults.drama3History) ? this.defaults.drama3History : DEFAULT_DRAMA3_HISTORY);
-  readonly drama3HistoryOptions = DRAMA3_HISTORIES.map((value) => ({ value, label: DRAMA3_HISTORY_LABELS[value] }));
+  /** Drama 3 only: what each chunk hears (BF-17). A saved value that is not a choice is Automatic. */
+  readonly drama3History = signal<Drama3HistoryChoice>(
+    isDrama3HistoryChoice(this.defaults.drama3HistoryChoice)
+      ? this.defaults.drama3HistoryChoice : DEFAULT_DRAMA3_HISTORY_CHOICE);
+  readonly drama3HistoryOptions = DRAMA3_HISTORY_CHOICES.map((value) => ({ value, label: DRAMA3_HISTORY_LABELS[value] }));
   /*
    * ONE, ALWAYS, AND NO LONGER A CONTROL — see the Reading tab's comment where
    * the slider was. The render's batch width belongs to the machine holding the
@@ -1914,7 +1916,7 @@ export class NarrationModalComponent {
       ttsEngine: this.engine(),
       ttsVoice: this.voice(),
       ttsSpeed: this.speed(),
-      drama3History: this.drama3History(),
+      drama3HistoryChoice: this.drama3History(),
       rvcEnhancementEnabled: this.rvcEnabled(),
       rvcEnhancementVoiceId: this.rvcVoiceId(),
     });

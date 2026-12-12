@@ -51,7 +51,7 @@
  */
 
 import type { ArtifactRef, FoundryJobLineage } from './engine-types';
-import { DRAMA3_HISTORIES, isDrama3History, type Drama3History } from '../tts/drama3-history';
+import { DRAMA3_HISTORY_CHOICES, isDrama3HistoryChoice, type Drama3HistoryChoice } from '../tts/drama3-history';
 import { assertRunnableTtsEngine } from '../tts/engine-caps';
 
 /** The RVC pass, when the user asked for one. */
@@ -238,7 +238,7 @@ export interface NarrationRunSettings {
    * `shared/tts/drama3-history.ts`). Required for a drama3 run and refused on any
    * other, so a Drama 3 render never falls to the server's own default.
    */
-  readonly drama3History?: Drama3History;
+  readonly drama3History?: Drama3HistoryChoice;
   /** The library's audiobooks folder — where the finished M4B is filed. */
   readonly outputDir: string;
   /**
@@ -425,7 +425,7 @@ export interface NarrationTtsConfig {
   readonly skipAssembly: boolean;
   readonly finalDenoise: boolean;
   /** Drama 3 only — see {@link NarrationRunSettings.drama3History}. */
-  readonly drama3History?: Drama3History;
+  readonly drama3History?: Drama3HistoryChoice;
   readonly startFresh: boolean;
   /**
    * The user's answer about the cleanup, carried all the way to the door.
@@ -660,9 +660,9 @@ export function requireNarrationRun(
    * the same refusal the render door raises, one composition earlier.
    */
   assertRunnableTtsEngine(settings.ttsEngine);
-  if (settings.ttsEngine === 'drama3' && !isDrama3History(settings.drama3History)) {
+  if (settings.ttsEngine === 'drama3' && !isDrama3HistoryChoice(settings.drama3History)) {
     throw new Error(
-      `A Drama 3 run must say what each chunk hears of the book (history: ${DRAMA3_HISTORIES.join(', ')}); `
+      `A Drama 3 run must say what each chunk hears of the book (history: ${DRAMA3_HISTORY_CHOICES.join(', ')}); `
       + `it said ${JSON.stringify(settings.drama3History)}. Choose History in the narration settings.`);
   }
   if (settings.ttsEngine !== 'drama3' && settings.drama3History !== undefined) {

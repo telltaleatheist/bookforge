@@ -133,6 +133,8 @@ import { CrucibleRenderNotDone, downloadRenderArtifacts } from './render-artifac
 import type { ChunkGuardSummary } from '../chunk-guard-ledger';
 import type { VenueHost } from './generation-venue';
 import { venueForRunStep, type RunVenue, type StepVenue } from './step-venue';
+import { resolveDrama3History, type Drama3History } from '../../shared/tts/drama3-history';
+import { voiceAnchorOn } from './voice-anchor';
 
 /** A re-roll this door cannot ask a Crucible for, named. */
 export class CrucibleRerollRefused extends Error {
@@ -382,6 +384,14 @@ export async function runCrucibleReroll(
     );
   }
 
+  // A DRAMA 3 RE-ROLL HEARS WHAT AUTOMATIC WOULD GIVE THE BOOK (BF-17): the voice's stored anchor
+  // clip on this server when it has one, else nothing. Each sentence renders on its own either way.
+  let drama3History: Drama3History = 'none';
+  if (retakeBand === null) {
+    drama3History = resolveDrama3History('auto', (await voiceAnchorOn(server, voice)) !== null);
+    log(`crucible "${server}": Drama 3 re-roll history "${drama3History}"`);
+  }
+
   const total = options.chunks.length * takes;
   let written = 0;
   const results: CrucibleRerollTake[] = [];
@@ -405,17 +415,16 @@ export async function runCrucibleReroll(
     let jobId: string;
     try {
       // eslint-disable-next-line no-await-in-loop -- takes are serial: one exclusive lane at a time
-      // A DRAMA 3 RE-ROLL RENDERS EACH SENTENCE ON ITS OWN (history "none", and a chapter of its own):
-      // these are scattered sentences, and history would otherwise run from one to the next. Until
-      // 2026-12-11 this sent anchor+previous with one chapter per sentence, which renders the same.
-      // Hearing the book's own takes around it would be resume seeds (history-seeds.ts) per sentence.
+      // A DRAMA 3 RE-ROLL RENDERS EACH SENTENCE ON ITS OWN, a chapter of its own and no generated
+      // take as history: these are scattered sentences. It hears the voice's anchor clip when the
+      // server has one (`drama3History`, above), the way an Automatic book does.
       // `retakeBand` is null exactly for such a voice (above), which is what lets the guarded arm below take it as given.
       jobId = retakeBand === null
         ? await submitChapteredRender(client, {
           voice,
           language: options.language.trim(),
           take: rung,
-          history: 'none',
+          history: drama3History,
           chunks: options.chunks.map((chunk) => ({ index: chunk.index, text: chunk.text, chapter: chunk.index })),
         })
         : await client.render({

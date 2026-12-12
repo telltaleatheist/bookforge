@@ -4367,14 +4367,28 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
       let seeds: import('./crucible/history-seeds.js').HistorySeed[] = [];
       let history: import('../shared/tts/drama3-history.js').Drama3History | undefined;
       if (settings.ttsEngine === 'drama3') {
-        const { isDrama3History, DRAMA3_HISTORIES } = await import('../shared/tts/drama3-history.js');
-        if (!isDrama3History(settings.drama3History)) {
+        const { isDrama3HistoryChoice, DRAMA3_HISTORY_CHOICES, resolveDrama3History } =
+          await import('../shared/tts/drama3-history.js');
+        const choice = settings.drama3History;
+        if (!isDrama3HistoryChoice(choice)) {
           throw new Error(
-            `This Drama 3 render does not say what each chunk hears of the book (history: ${DRAMA3_HISTORIES.join(', ')}; `
-            + `it said ${JSON.stringify(settings.drama3History)}). It was queued before History was a narration `
+            `This Drama 3 render does not say what each chunk hears of the book (history: ${DRAMA3_HISTORY_CHOICES.join(', ')}; `
+            + `it said ${JSON.stringify(choice)}). It was queued before History was a narration `
             + 'setting: remove it and narrate the book again (Continue keeps what is rendered).');
         }
-        history = settings.drama3History;
+        if (choice === 'auto') {
+          // AUTOMATIC IS ASKED OF THE SERVER THAT RENDERS: the anchor clip is that server's.
+          const { voiceAnchorOn } = await import('./crucible/voice-anchor.js');
+          const anchor = await voiceAnchorOn(server, voice);
+          history = resolveDrama3History(choice, anchor !== null);
+          const why = anchor !== null
+            ? `voice "${voice}" has an anchor clip on "${server}"${anchor.seconds !== null ? ` (${anchor.seconds.toFixed(1)} s)` : ''}`
+            : `voice "${voice}" has no anchor clip on "${server}"`;
+          await logger.log('INFO', jobId, `Drama 3 history: Automatic -> "${history}" (${why})`);
+          writeWorkerLog(`[CRUCIBLE] Drama 3 history: Automatic -> "${history}" (${why})`);
+        } else {
+          history = choice;
+        }
         const { planHistorySeeds } = await import('./crucible/history-seeds.js');
         const rows = await readChapteredChunkTexts(prep);
         seeds = await planHistorySeeds(

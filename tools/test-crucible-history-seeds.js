@@ -80,22 +80,38 @@ async function check(name, fn) {
       const previous = await seedsMod.planHistorySeeds(job, text, dir, 'previous');
       assert.deepStrictEqual(previous.map((s) => [s.role, s.before]), [['previous', 51], ['previous', 213], ['previous', 296]]);
       assert.deepStrictEqual(await seedsMod.planHistorySeeds(job, text, dir, 'none'), []);
+      // "anchor" hears the voice's stored clip on the server: a resume is just the missing chunks.
+      assert.deepStrictEqual(await seedsMod.planHistorySeeds(job, text, dir, 'anchor'), []);
+    });
+
+    await check('Automatic is the anchor clip when the voice has one, else Off; a stated mode is kept (BF-17)', async () => {
+      const h = require(path.join(__dirname, '..', 'dist', 'shared', 'tts', 'drama3-history.js'));
+      assert.strictEqual(h.resolveDrama3History('auto', true), 'anchor');
+      assert.strictEqual(h.resolveDrama3History('auto', false), 'none');
+      for (const mode of h.DRAMA3_HISTORIES) {
+        assert.strictEqual(h.resolveDrama3History(mode, true), mode);
+        assert.strictEqual(h.resolveDrama3History(mode, false), mode);
+      }
+      assert.strictEqual(h.DEFAULT_DRAMA3_HISTORY_CHOICE, 'auto');
     });
 
     await check('the chosen history is sent as stated, "none" included; an unstated one is refused (BF-17)', async () => {
       let sent = null;
       const client = { submit: async (req) => { sent = req; return 'job-2'; } };
       const chunks = [{ index: 1, text: text(1), chapter: 0 }];
-      for (const history of ['none', 'previous', 'anchor+previous']) {
+      for (const history of ['none', 'anchor', 'previous', 'anchor+previous']) {
         await render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, history, chunks });
         assert.strictEqual(sent.params.history, history);
       }
       await assert.rejects(render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, chunks }),
+        /crucible_history_unstated/);
+      // Automatic is resolved before the wire: a job never carries "auto".
+      await assert.rejects(render.submitChapteredRender(client, { voice: 'v', language: 'en', take: 0, history: 'auto', chunks }),
         /crucible_history_unstated/);
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(process.env.BOOKFORGE_USERDATA_DIR, { recursive: true, force: true });
   }
-  console.log(`test-crucible-history-seeds: ${passed}/6 passed`);
+  console.log(`test-crucible-history-seeds: ${passed}/7 passed`);
 })();

@@ -415,7 +415,7 @@ test('AN ENGINE THIS BUILD CANNOT RENDER is refused before anything is queued', 
 // ── Drama 3 chunk history (BF-17) ──────────────────────────────────────────
 
 test('DRAMA 3 HISTORY: the run\'s choice rides the tts step, "none" included', () => {
-  for (const history of ['none', 'previous', 'anchor+previous']) {
+  for (const history of ['auto', 'none', 'anchor', 'previous', 'anchor+previous']) {
     const steps = buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3', drama3History: history }), stages());
     const tts = steps.find((s) => s.type === 'tts-conversion');
     assert.strictEqual(tts.config.drama3History, history);

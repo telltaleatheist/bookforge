@@ -147,8 +147,12 @@ function startFake(behaviour) {
     if (route === '/v1/voices' && req.method === 'GET') {
       state.voicesAsked = (state.voicesAsked || 0) + 1;
       if (behaviour === 'no-voice') send(res, 200, [voiceRow('owen')]);
-      else if (behaviour === 'drama3') {
-        send(res, 200, [{ ...voiceRow('deathstalker-drama3', rungs), narrator_engine: 'drama3', sample_rate: 44100, max_chars: 1000 }]);
+      else if (behaviour === 'drama3' || behaviour === 'drama3-anchor') {
+        send(res, 200, [{
+          ...voiceRow('deathstalker-drama3', rungs), narrator_engine: 'drama3', sample_rate: 44100, max_chars: 1000,
+          // Crucible 3.11.79: a voice with a stored anchor clip says so on its row (BF-17).
+          ...(behaviour === 'drama3-anchor' ? { anchor: { seconds: 11.4, sha256: 'ab'.repeat(32), transcript_preview: 'Marked Man' } } : {}),
+        }]);
       }
       else if (behaviour === 'unmeasured') {
         send(res, 200, [voiceRow('mistborn', rungs, UNMEASURED_PACE)]);
@@ -621,6 +625,25 @@ async function venueDoor() {
   }
 }
 
+/** A Drama 3 re-roll on a voice with a stored anchor clip hears that clip, as an Automatic book does (BF-17). */
+async function drama3RerollWithAnchor() {
+  const fake = await startFake('drama3-anchor');
+  const server = registerFake(fake.url);
+  try {
+    await reroll.runCrucibleReroll({
+      server, renderId: 'sess-d3a', ttsEngine: 'drama3', voiceId: 'deathstalker-drama3',
+      language: 'en', chunks: CHUNKS, targetDir: freshScratch(), takes: 1,
+    });
+  } finally {
+    await fake.close();
+  }
+  await check('a Drama 3 re-roll on a voice with an anchor clip sends history "anchor"', () => {
+    assert.strictEqual(fake.state.submitted.length, 1);
+    assert.strictEqual(fake.state.submitted[0].params.history, 'anchor');
+    assert.ok(!('previous' in fake.state.submitted[0].params), 'the stored clip needs no seed');
+  });
+}
+
 /**
  * A Drama 3 re-roll gives each sentence a chapter of its own (CRU-62). The sentences a person corrects
  * are scattered across the book, so with history on, one chapter would render each with an
@@ -643,7 +666,7 @@ async function drama3Reroll() {
       assert.strictEqual(body.model, 'deathstalker-drama3');
       assert.strictEqual(body.params.take, k + 1);
       assert.deepStrictEqual(body.params.chunks.map((c) => c.chapter), body.params.chunks.map((c) => c.index));
-      // Each sentence renders on its own (BF-17): scattered sentences hear nothing of each other.
+      // Each sentence renders on its own (BF-17); this voice has no anchor clip, so it hears nothing.
       assert.strictEqual(body.params.history, 'none', 'a Drama 3 candidate must state history "none"');
       assert.strictEqual(body.params.retake, false, 'a Drama 3 candidate asked for the retake checks');
       assert.ok(!('band' in body.params), 'a Drama 3 candidate stated a pace band');
@@ -655,6 +678,7 @@ async function drama3Reroll() {
   await theRefusalThatMatters();
   await happyPath();
   await drama3Reroll();
+  await drama3RerollWithAnchor();
   await ladderTooShort();
   await refusals();
   await venueDoor();
