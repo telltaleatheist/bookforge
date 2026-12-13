@@ -134,7 +134,6 @@ import type { ChunkGuardSummary } from '../chunk-guard-ledger';
 import type { VenueHost } from './generation-venue';
 import { venueForRunStep, type RunVenue, type StepVenue } from './step-venue';
 import { resolveDrama3History, type Drama3History } from '../../shared/tts/drama3-history';
-import { voiceAnchorOn } from './voice-anchor';
 
 /** A re-roll this door cannot ask a Crucible for, named. */
 export class CrucibleRerollRefused extends Error {
@@ -388,7 +387,7 @@ export async function runCrucibleReroll(
   // clip on this server when it has one, else nothing. Each sentence renders on its own either way.
   let drama3History: Drama3History = 'none';
   if (retakeBand === null) {
-    drama3History = resolveDrama3History('auto', (await voiceAnchorOn(server, voice)) !== null);
+    drama3History = resolveDrama3History('auto', voiceRow.anchor !== null);
     log(`crucible "${server}": Drama 3 re-roll history "${drama3History}"`);
   }
 

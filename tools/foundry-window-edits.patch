@@ -87,7 +87,7 @@ index 181d6d79..fe0fc8f7 100644
      show: false,
      webPreferences: {
 diff --git a/foundry-app/package-lock.json b/foundry-app/package-lock.json
-index d7268691..f7a3363c 100644
+index d7268691..a3586916 100644
 --- a/foundry-app/package-lock.json
 +++ b/foundry-app/package-lock.json
 @@ -8,31 +8,26 @@
@@ -114,9 +114,9 @@ index d7268691..f7a3363c 100644
 -        "concurrently": "^9.1.0",
 -        "electron": "^33.0.0",
 -        "electron-builder": "^26.15.3",
-+        "@crucible/bootstrap": "file:../vendor/crucible-bootstrap-2.0.40.tgz",
-+        "@crucible/client": "file:../vendor/crucible-client-2.0.40.tgz",
-+        "@owen/foundry-core": "file:../vendor/owen-foundry-core-0.1.8.tgz",
++        "@crucible/bootstrap": "file:../vendor/crucible-bootstrap-3.11.84.tgz",
++        "@crucible/client": "file:../vendor/crucible-client-3.11.84.tgz",
++        "@owen/foundry-core": "file:../vendor/owen-foundry-core-0.1.11.tgz",
 +        "@owen/tool-loop": "file:../vendor/owen-tool-loop-0.2.1.tgz",
          "pdfjs-dist": "^6.2.108",
          "rxjs": "~7.8.0",
@@ -182,22 +182,32 @@ index d7268691..f7a3363c 100644
        "license": "MIT",
        "dependencies": {
          "tslib": "^2.3.0"
-@@ -905,7 +894,7 @@
+@@ -904,528 +893,288 @@
+       }
      },
      "node_modules/@crucible/bootstrap": {
-       "version": "2.0.40",
+-      "version": "2.0.40",
 -      "resolved": "file:vendor/crucible-bootstrap-2.0.40.tgz",
-+      "resolved": "file:../vendor/crucible-bootstrap-2.0.40.tgz",
-       "integrity": "sha512-2F3I8yMhuD0IHRjLgBdFZgG6tjLZi3lo8HykrVyUayoLc0CVrImDvx2r/y7iIC9mS0bRDT1oKxGfA8CtpiScBA==",
+-      "integrity": "sha512-2F3I8yMhuD0IHRjLgBdFZgG6tjLZi3lo8HykrVyUayoLc0CVrImDvx2r/y7iIC9mS0bRDT1oKxGfA8CtpiScBA==",
++      "version": "3.11.84",
++      "resolved": "file:../vendor/crucible-bootstrap-3.11.84.tgz",
++      "integrity": "sha512-Ts1poUestKv0fRUpSFT08cLhALSlHyhpAB+UXUryTc0VRqpQjxDJLjI81G+G7AvllSDGkeeQdjcDZVmEsfzdLg==",
        "license": "MIT",
        "engines": {
-@@ -917,515 +906,275 @@
+         "node": ">=20"
+       },
+       "peerDependencies": {
+-        "@crucible/client": "2.0.40"
++        "@crucible/client": "3.11.84"
+       }
      },
      "node_modules/@crucible/client": {
-       "version": "2.0.40",
+-      "version": "2.0.40",
 -      "resolved": "file:vendor/crucible-client-2.0.40.tgz",
-+      "resolved": "file:../vendor/crucible-client-2.0.40.tgz",
-       "integrity": "sha512-6iOnwaHB5yqXyWuFtE4Vm/wxq5gNkWmJimw2AKHHEerPv4FeH3qZBNnnjKqQt5i5caiV5R3LbAN+pKnBTUs+DQ==",
+-      "integrity": "sha512-6iOnwaHB5yqXyWuFtE4Vm/wxq5gNkWmJimw2AKHHEerPv4FeH3qZBNnnjKqQt5i5caiV5R3LbAN+pKnBTUs+DQ==",
++      "version": "3.11.84",
++      "resolved": "file:../vendor/crucible-client-3.11.84.tgz",
++      "integrity": "sha512-K9pvQP6n2miIpIYNJyYFx3Eor/Hbp/nsXuDao9bRYRFR7/X4/pjW9iOx3t4KxBOpGSDRLiCNkVMFKOczKtZ9aQ==",
        "license": "MIT",
        "engines": {
          "node": ">=20"
@@ -1641,9 +1651,9 @@ index d7268691..f7a3363c 100644
      "node_modules/@owen/foundry-core": {
 -      "version": "0.1.5",
 -      "resolved": "file:../packages/foundry-core",
-+      "version": "0.1.8",
-+      "resolved": "file:../vendor/owen-foundry-core-0.1.8.tgz",
-+      "integrity": "sha512-8p44IbOtksZe16zOl+fg+l+g8IAYOyB+8nJ6+H6fd6T4YKMqURyjXRdXFzI+xzM/coNfz7XrZamjRGxSwHvMIQ==",
++      "version": "0.1.11",
++      "resolved": "file:../vendor/owen-foundry-core-0.1.11.tgz",
++      "integrity": "sha512-LDGg1wLEyAapm91O6Lt61ZoOviGXKSaBTqUdFMm5K3ztrdXDqk/RkhxmmrLJxrdb1jpPhsFYaHNO3bo6vrSs5Q==",
        "license": "UNLICENSED",
        "dependencies": {
          "libheif-js": "1.19.8",
@@ -1654,8 +1664,8 @@ index d7268691..f7a3363c 100644
 -        "@crucible/bootstrap": "^2.0.35",
 -        "@crucible/client": "^2.0.35",
 -        "@owen/tool-loop": "^0.1.0"
-+        "@crucible/bootstrap": "^2.0.40",
-+        "@crucible/client": "^2.0.40",
++        "@crucible/bootstrap": "^3.11.80",
++        "@crucible/client": "^3.11.80",
 +        "@owen/tool-loop": "^0.2.1"
        }
      },
@@ -6107,7 +6117,7 @@ index d7268691..f7a3363c 100644
        "version": "2.2.0",
        "resolved": "https://registry.npmjs.org/yoctocolors/-/yoctocolors-2.2.0.tgz",
 diff --git a/foundry-app/package.json b/foundry-app/package.json
-index 6cf904fb..8879ed62 100644
+index 6cf904fb..73533553 100644
 --- a/foundry-app/package.json
 +++ b/foundry-app/package.json
 @@ -2,91 +2,34 @@
@@ -6198,9 +6208,9 @@ index 6cf904fb..8879ed62 100644
 -    "concurrently": "^9.1.0",
 -    "electron": "^33.0.0",
 -    "electron-builder": "^26.15.3",
-+    "@crucible/bootstrap": "file:../vendor/crucible-bootstrap-2.0.40.tgz",
-+    "@crucible/client": "file:../vendor/crucible-client-2.0.40.tgz",
-+    "@owen/foundry-core": "file:../vendor/owen-foundry-core-0.1.8.tgz",
++    "@crucible/bootstrap": "file:../vendor/crucible-bootstrap-3.11.84.tgz",
++    "@crucible/client": "file:../vendor/crucible-client-3.11.84.tgz",
++    "@owen/foundry-core": "file:../vendor/owen-foundry-core-0.1.11.tgz",
 +    "@owen/tool-loop": "file:../vendor/owen-tool-loop-0.2.1.tgz",
      "pdfjs-dist": "^6.2.108",
      "rxjs": "~7.8.0",
