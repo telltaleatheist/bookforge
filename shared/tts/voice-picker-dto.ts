@@ -56,9 +56,14 @@ export interface VoicePickerVoice {
 
 /** One section: the set of machines that can render everything inside it. */
 export interface VoicePickerSection {
-  /** "Every server", or one server's registered name. */
+  /** "Every server", or one server's registered name; "Zero-shot · " before either for the zero-shots. */
   label: string;
   servers: string[];
+  /**
+   * Its voices are zero-shots (clip-cloned speakers, Crucible `kind: "zeroshot"`), not trained ones.
+   * Zero-shot sections come after every trained one (Owen, 2026-12-13).
+   */
+  zeroShot: boolean;
   /**
    * Choosing any voice here PINS the venue to `servers`.
    *
@@ -71,7 +76,7 @@ export interface VoicePickerSection {
 }
 
 export interface VoicePickerDto {
-  /** Widest set first, so the options that cost no routing freedom come first. */
+  /** Trained voices first, then zero-shots; within each, the widest set first, so the options that cost no routing freedom come first. */
   sections: VoicePickerSection[];
   /**
    * THE ENGINES THE ANSWERING MACHINES RUN, as BOOKFORGE spells them (`higgs`).

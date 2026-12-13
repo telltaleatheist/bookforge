@@ -16,7 +16,8 @@
  *  3. the SAME voice = same id and same adapter when there is one, else the same revision;
  *     baseRevision ignored;
  *  4. the same voice available on every answering server → one "Every server" section; otherwise
- *     a section per server, headed by its name; a server that did not answer is a line, not a block.
+ *     a section per server, headed by its name; a server that did not answer is a line, not a block;
+ *  5. zero-shot voices get the same sections again, after every trained one, headed "Zero-shot · …".
  *
  * Every server is scripted: the inventory is built here in the shape `readVoiceInventory` answers,
  * so each rule is driven on its own. `tools/test-voice-venue-filter.js` reads real rows off fake
@@ -151,15 +152,36 @@ check('a hosted zero-shot is its clip: different base revisions, same clip → O
     narratorEngine: 'drama3', kind: 'zeroshot', revision: rev, anchor: { sha256: sha, seconds: 24.24 },
   });
   const same = build(inventory(answered('mac', [zs('060acc8e5d9e', 'c1')]), answered('pc', [zs('a6f588691a13', 'c1')])));
-  assert.deepStrictEqual(labels(same), [vp.EVERY_SERVER_HEADING], 'the base differs per machine by design');
-  const [v] = sectionOf(same, vp.EVERY_SERVER_HEADING).voices;
+  const ZS_EVERY = vp.ZERO_SHOT_PREFIX + vp.EVERY_SERVER_HEADING;
+  assert.deepStrictEqual(labels(same), [ZS_EVERY], 'the base differs per machine by design');
+  const [v] = sectionOf(same, ZS_EVERY).voices;
   assert.deepStrictEqual(v.servers, ['mac', 'pc']);
   assert.strictEqual(v.identity.clip, 'c1');
   assert.deepStrictEqual(vi.readVoiceChoice(v.value), { voice: 'owen-drama3-zeroshot', identity: { adapter: null, clip: 'c1', revision: null } });
   const split = build(inventory(answered('mac', [zs('r', 'c1')]), answered('pc', [zs('r', 'c2')])));
-  assert.ok(!labels(split).includes(vp.EVERY_SERVER_HEADING), 'two clips are two speakers, even on one base');
+  assert.ok(!labels(split).includes(ZS_EVERY), 'two clips are two speakers, even on one base');
   // A checkpoint voice's anchor is still never compared (the check above), and its identity has no clip.
   assert.ok(!('clip' in vi.voiceIdentityOf(row('x', { kind: 'checkpoint', anchor: { sha256: 'c9' } }))));
+});
+
+check('ruling 5: zero-shots are their own sections, after every trained one', () => {
+  const zs = (id, sha) => row(id, { narratorEngine: 'drama3', kind: 'zeroshot', anchor: { sha256: sha, seconds: 20 } });
+  const p = build(inventory(
+    answered('mac', [zs('owen-drama3-zeroshot', 'c1'), zs('mac-only-zeroshot', 'c3'),
+      row('mistborn', { kind: 'checkpoint', revision: 'r' }), row('higgs-default', { kind: 'token', revision: 't' })]),
+    answered('pc', [zs('owen-drama3-zeroshot', 'c1'), row('mistborn', { kind: 'checkpoint', revision: 'r' })]),
+  ));
+  assert.deepStrictEqual(labels(p), [
+    vp.EVERY_SERVER_HEADING, 'mac', vp.ZERO_SHOT_PREFIX + vp.EVERY_SERVER_HEADING, vp.ZERO_SHOT_PREFIX + 'mac',
+  ]);
+  assert.deepStrictEqual(p.sections.map((s) => s.zeroShot), [false, false, true, true]);
+  assert.deepStrictEqual(sectionOf(p, vp.EVERY_SERVER_HEADING).voices.map((v) => v.voice), ['mistborn']);
+  assert.deepStrictEqual(sectionOf(p, 'mac').voices.map((v) => v.voice), ['higgs-default'], 'a token voice is not a zero-shot');
+  assert.deepStrictEqual(sectionOf(p, vp.ZERO_SHOT_PREFIX + 'mac').voices.map((v) => v.voice), ['mac-only-zeroshot']);
+  assert.strictEqual(sectionOf(p, vp.ZERO_SHOT_PREFIX + 'mac').locks, true);
+  // One server: its trained section, then its zero-shot section.
+  const one = build(inventory(answered('mac', [zs('owen-drama3-zeroshot', 'c1'), row('mistborn', { kind: 'checkpoint' })])));
+  assert.deepStrictEqual(labels(one), ['mac', vp.ZERO_SHOT_PREFIX + 'mac']);
 });
 
 check('a row stating neither adapter nor revision is shown greyed on its server and matches nothing', () => {

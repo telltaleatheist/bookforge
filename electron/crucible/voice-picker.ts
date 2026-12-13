@@ -23,6 +23,10 @@
  *     the job may run on any of them. Every other voice goes in a section per server that lists it,
  *     headed by that server's name (the registered name IS the human label — `servers.ts` keeps no
  *     second one). A server that did not answer is a line of its own (`missing`), never a blocker.
+ *  5. Zero-shot voices (`kind: "zeroshot"`, a clip-cloned speaker) are kept apart from the trained ones
+ *     and listed AFTER them, in the same sections again, each headed "Zero-shot · <heading>". Owen,
+ *     2026-12-13: *"can you organize zero shot into a separate section of the dropdown? zero shot
+ *     should be at the bottom of the dropdown maybe, as opposed to fine tuned"*.
  */
 
 import type {
@@ -43,6 +47,14 @@ import { readVoiceInventory, type InventoryVoice, type VoiceInventory } from './
 
 /** The heading of the one section whose voices run on every server that answered. */
 export const EVERY_SERVER_HEADING = 'Every server';
+
+/** The prefix of a zero-shot section's heading (ruling 5): "Zero-shot · Every server". */
+export const ZERO_SHOT_PREFIX = 'Zero-shot · ';
+
+/** Is this row a zero-shot voice — one speaker cloned from a clip, not trained (ruling 5)? */
+function isZeroShot(row: InventoryVoice): boolean {
+  return row.kind === 'zeroshot';
+}
 
 /** One server's row for one voice, as the grouping holds it. */
 interface ServerRow {
@@ -91,8 +103,13 @@ export function buildVoicePicker(inventory: VoiceInventory, askedAt: string): Vo
     v.rows.push(r);
   }
 
-  const shared: VoicePickerVoice[] = [];
-  const perServer = new Map<string, VoicePickerVoice[]>(answeringNames.map((n) => [n, []]));
+  /** Ruling 5: every bucket twice over, the trained voices' and the zero-shots'. */
+  const shared = { trained: [] as VoicePickerVoice[], zeroShot: [] as VoicePickerVoice[] };
+  const perServer = {
+    trained: new Map<string, VoicePickerVoice[]>(answeringNames.map((n) => [n, []])),
+    zeroShot: new Map<string, VoicePickerVoice[]>(answeringNames.map((n) => [n, []])),
+  };
+  const shelf = (row: InventoryVoice) => (isZeroShot(row) ? 'zeroShot' : 'trained');
 
   for (const [key, v] of variants) {
     const servingServers = v.rows.filter((r) => voiceRowAvailable(r.row)).map((r) => r.server);
@@ -100,7 +117,7 @@ export function buildVoicePicker(inventory: VoiceInventory, askedAt: string): Vo
     const first = v.rows[0]!;
     // RULING 4: the same voice, available on every server that answered, is one row in one section.
     if (answeringNames.length > 1 && servers.length === answeringNames.length) {
-      shared.push({
+      shared[shelf(first.row)].push({
         value: key, voice: v.id, identity: v.identity, label: first.row.display,
         engine: first.engine, servers, unavailable: null,
       });
@@ -108,7 +125,7 @@ export function buildVoicePicker(inventory: VoiceInventory, askedAt: string): Vo
     }
     for (const r of v.rows) {
       const available = voiceRowAvailable(r.row);
-      perServer.get(r.server)!.push({
+      perServer[shelf(r.row)].get(r.server)!.push({
         value: key, voice: v.id, identity: v.identity, label: r.row.display,
         engine: r.engine, servers,
         unavailable: available ? null : `${r.server}: ${voiceRowUnavailableReason(r.row)}`,
@@ -118,7 +135,7 @@ export function buildVoicePicker(inventory: VoiceInventory, askedAt: string): Vo
     }
   }
   for (const r of unidentified) {
-    perServer.get(r.server)!.push({
+    perServer[shelf(r.row)].get(r.server)!.push({
       // Never selectable (it is disabled), and keyed by server so it can never collide with a real row.
       value: `${r.row.id}#?:${r.server}`, voice: r.row.id, identity: { adapter: null, revision: null },
       label: r.row.display, engine: r.engine, servers: [],
@@ -131,25 +148,34 @@ export function buildVoicePicker(inventory: VoiceInventory, askedAt: string): Vo
   const byName = (a: VoicePickerVoice, b: VoicePickerVoice) =>
     a.label.localeCompare(b.label) || a.voice.localeCompare(b.voice);
   const sections: VoicePickerSection[] = [];
-  if (shared.length > 0) {
-    sections.push({ label: EVERY_SERVER_HEADING, servers: [...answeringNames], locks: false, voices: shared.sort(byName) });
-  }
-  for (const name of answeringNames) {
-    const voices = perServer.get(name)!;
-    if (voices.length === 0) continue;
-    sections.push({
-      label: name,
-      servers: [name],
-      /*
-       * THE LOCK IS ABOUT CHOICE. With other servers answering, a voice listed only here can render
-       * only here — unless the same voice is also available on a third server, which the row's own
-       * `servers` says. So the heading warns only when every choosable row in it is this server's alone.
-       */
-      locks: answeringNames.length > 1
-        && voices.some((v) => v.unavailable === null)
-        && voices.every((v) => v.unavailable !== null || (v.servers.length === 1 && v.servers[0] === name)),
-      voices: voices.sort(byName),
-    });
+  // Ruling 5: the trained voices' sections first, then the same sections again for the zero-shots.
+  for (const kind of ['trained', 'zeroShot'] as const) {
+    const zeroShot = kind === 'zeroShot';
+    const heading = (label: string) => (zeroShot ? `${ZERO_SHOT_PREFIX}${label}` : label);
+    if (shared[kind].length > 0) {
+      sections.push({
+        label: heading(EVERY_SERVER_HEADING), servers: [...answeringNames], locks: false, zeroShot,
+        voices: shared[kind].sort(byName),
+      });
+    }
+    for (const name of answeringNames) {
+      const voices = perServer[kind].get(name)!;
+      if (voices.length === 0) continue;
+      sections.push({
+        label: heading(name),
+        servers: [name],
+        zeroShot,
+        /*
+         * THE LOCK IS ABOUT CHOICE. With other servers answering, a voice listed only here can render
+         * only here — unless the same voice is also available on a third server, which the row's own
+         * `servers` says. So the heading warns only when every choosable row in it is this server's alone.
+         */
+        locks: answeringNames.length > 1
+          && voices.some((v) => v.unavailable === null)
+          && voices.every((v) => v.unavailable !== null || (v.servers.length === 1 && v.servers[0] === name)),
+        voices: voices.sort(byName),
+      });
+    }
   }
 
   const missing = inventory.servers.flatMap((entry) => {
