@@ -647,7 +647,7 @@ const SUITES = [
   // and made `max_chars` optional — a checkpoint being screened has no measured
   // cap, because measuring it is what the screening run is FOR. The extension
   // used to hand `maxChars` alone to the shared packer and get the APP's refusal
-  // back, naming electron/data/higgs-models.json at the moment somebody pressed
+  // back, naming the app's (since retired) voice catalog at the moment somebody pressed
   // play; and it dropped `pace`'s measured band entirely, so two clients packed
   // one voice on one server to two bands. Executed, not grepped.
   'test-extension-voice-band',
@@ -809,11 +809,18 @@ const SUITES = [
   // would present as 3090-only the moment the Mac slept and pin a book to the PC
   // with nobody choosing it. Every screen would look healthy.
   //
-  // The other half is the exception that proves it: the four zero-shot voices are
-  // `clips = "from-request"`, so BookForge uploads the bytes off its own disk and
-  // the LOCAL check is the right one for exactly those. Both are pinned here so a
-  // later change cannot quietly merge two questions that have two answers.
+  // (The carried zero-shots and their local clip check went with BookForge's voice
+  // catalog in BF-16.)
   'test-voice-inventory',
+  // THE NARRATION VOICE LIST IS WHAT THE SERVERS REPORT, GROUPED BY OWEN'S RULES
+  // (BF-16, 2026-12-13): the same voice (same id and adapter, else revision) available
+  // on every answering server is one "Every server" row; anything else sits under its
+  // server's name; no needsReference row; greyed rows carry the server's reason.
+  'test-voice-picker-sections',
+  // A JOB RUNS ONLY ON A CRUCIBLE THAT HAS ITS VOICE (BF-16, ruling 5): the queue's
+  // admission, the unassigned venue decision and the verdict both share — serve,
+  // wait naming who has it, or fail by name when no enabled server has it at all.
+  'test-voice-venue-filter',
   // ONE LIST OFFERS AND THE SAME LIST ACCEPTS. The narration modal drew its
   // dropdown from the servers' picker and validated the choice against the flat
   // LOCAL catalog, so a voice a server serves and this box does not list was
