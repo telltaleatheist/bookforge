@@ -42,10 +42,8 @@ const { REPO, installElectronStub, makeChecker, startFakeCrucible, fakeNamer } =
   require('./fake-crucible.js');
 
 const SHARED = path.join(REPO, 'dist', 'shared', 'crucible', 'voice-reference.js');
-const DOOR = path.join(REPO, 'dist', 'electron', 'crucible', 'voice-load.js');
-if (!fs.existsSync(SHARED) || !fs.existsSync(DOOR)) {
-  console.log(skipLine('dist/shared/crucible/voice-reference.js or '
-    + 'dist/electron/crucible/voice-load.js is not built — run npx tsc -p tsconfig.electron.json'));
+if (!fs.existsSync(SHARED)) {
+  console.log(skipLine('dist/shared/crucible/voice-reference.js is not built — run npx tsc -p tsconfig.electron.json'));
   process.exit(0);
 }
 
@@ -234,249 +232,12 @@ function refusal(fn) {
       'something in the Options page derives a transcript — it is never derived');
   });
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // 3. The app — the four catalog rows, over a real socket to a fake Crucible
-  // ───────────────────────────────────────────────────────────────────────────
-
-  const voiceLoad = require(DOOR);
-  const higgs = require(path.join(REPO, 'dist', 'electron', 'higgs-models.js'));
-  const servers = require(path.join(REPO, 'dist', 'electron', 'crucible', 'servers.js'));
-  const probe = require(path.join(REPO, 'dist', 'electron', 'crucible', 'probe.js'));
-
-  // Stage the four clips where the catalog says they live. They are voice
-  // ARTIFACTS, staged per machine like a checkpoint, so a repo checkout does
-  // not have them and this suite makes its own.
-  const refsDir = higgs.higgsRefsDir(userData);
-  fs.mkdirSync(refsDir, { recursive: true });
-  const zeroshots = higgs.listHiggsModels().filter((m) => m.kind === 'clips');
-  for (const model of zeroshots) {
-    fs.writeFileSync(path.join(refsDir, model.voice.clips[0].path), wavOf(15.09));
-  }
-
-  await check('the catalog still carries four zero-shot rows, each with a BOOK-EXACT transcript', () => {
-    assert.strictEqual(zeroshots.length, 4, `the catalog has ${zeroshots.length} clips voices`);
-    for (const model of zeroshots) {
-      assert.strictEqual(model.voice.clips.length, 1,
-        `${model.id} declares ${model.voice.clips.length} clips; exactly one travels with a load`);
-      const clip = model.voice.clips[0];
-      assert.ok(clip.transcript.trim().length > 40,
-        `${model.id}'s clip has no usable transcript, and NOTHING here may invent one`);
-      assert.ok(clip.path === path.basename(clip.path),
-        `${model.id}'s clip path is not a bare name in the models area`);
-    }
-  });
-
-  await check('all four load as ONE Crucible voice, distinguished by the clip', () => {
-    for (const model of zeroshots) {
-      const load = voiceLoad.crucibleVoiceLoadFor(model.id, userData);
-      assert.strictEqual(load.voice, 'zeroshot',
-        `${model.id} mapped to ${load.voice}; the four are one voice subject plus four clips`);
-      assert.strictEqual(load.reference.transcript, model.voice.clips[0].transcript,
-        `${model.id} sent a transcript that is not the catalog's`);
-      assert.strictEqual(load.reference.name, model.id,
-        'the resident report would not say WHICH of the four is up');
-      assert.ok(!load.reference.data.startsWith('data:'));
-      assert.ok(!/\s/.test(load.reference.data));
-    }
-  });
-
-  await check('a checkpoint voice sends NO reference — its speaker is in its weights', () => {
-    const load = voiceLoad.crucibleVoiceLoadFor('mistborn', userData);
-    assert.strictEqual(load.voice, 'mistborn');
-    assert.strictEqual(load.reference, null);
-  });
-
-  await check('a zero-shot clip that is not on this machine is refused, naming the folder', () => {
-    fs.rmSync(path.join(refsDir, zeroshots[0].voice.clips[0].path));
-    const err = refusal(() => voiceLoad.crucibleVoiceLoadFor(zeroshots[0].id, userData));
-    assert.strictEqual(err.code, 'reference_required');
-    assert.match(err.message, /runtime\/higgs-models\/refs/);
-    fs.writeFileSync(path.join(refsDir, zeroshots[0].voice.clips[0].path), wavOf(15.09));
-  });
-
-  const registerFake = fakeNamer(servers);
-
-  /** A fake whose voices row for `zeroshot` says it needs a reference. */
-  function voicesDocument(shape = { partial: false }) {
-    const pace = {
-      pace_chars_per_sec: 17.28, max_chars_per_sec: 22.46, min_chars_per_sec: 13.29,
-      target_chars: null, safe_min_chars: 400, safe_max_chars: 800,
-    };
-    const row = (id, kind, needsReference) => ({
-      id, display: id, orphan: false, kind, language: 'en', narrator_engine: 'higgs-v3',
-      backend_supported: true, installed: true, resident: false, loadable: true, reason: null,
-      revision: 'abc1234', fingerprint: `${id}@abc1234`, memory_bytes_estimate: 19000000000,
-      estimate_basis: 'declared', max_chars: 600, sample_rate: 24000, takes: 1,
-      needs_reference: needsReference, pace,
-      // Required on every row since 2026-09-19; the SDK refuses a row with no
-      // [voice.serving] block rather than inventing the width it was started at.
-      serving: {
-        max_num_seqs: 4, max_num_seqs_note: 'measured', mem_fraction: 0.6,
-        mem_fraction_note: 'measured', context_length: 4096,
-        context_length_note: 'measured',
-      },
-    });
-    // `GET /v1/voices` answers the ARRAY, not an envelope around one.
-    const rows = [row('mistborn', 'checkpoint', false), row('zeroshot', 'zeroshot', true)];
-    // The current server states the field on every row; a row without it is
-    // a defect the SDK refuses by name (1.0.71 has no pre-field reading).
-    if (shape.partial) delete rows[0].needs_reference;
-    return rows;
-  }
-
-  async function withFake(behaviour, fn) {
-    const state = { residentReference: behaviour.residentReference, omitDoneReference: !!behaviour.omitDoneReference };
-    const fake = await startFakeCrucible(async (req, res, ctx) => {
-      if (ctx.url.pathname === '/v1/voices' && req.method === 'GET') {
-        ctx.send(res, 200, voicesDocument({ partial: !!behaviour.partialVoices }));
-        return true;
-      }
-      if (ctx.url.pathname === '/v1/activity' && req.method === 'GET') {
-        ctx.send(res, 200, {
-          server: { name: 'fake', version: '0.6.0', api_version: 1, backend: 'cuda-linux', uptime_s: 1 },
-          resident: state.residentReference === undefined ? null : {
-            kind: 'tts', id: 'zeroshot', since: '2026-09-14T00:00:00Z', memory_bytes_estimate: 1,
-            held_by: null, unclaimed_since: '2026-09-14T00:00:00Z', engine_exit_code: null,
-            reference: state.residentReference,
-          },
-          stopping: null, updating: null, warming: null, claim: null, streaming: null,
-          chat: { in_flight: 0, max_in_flight: null, max_in_flight_basis: null, rows: [] },
-          session: null, slots: { accelerated: { busy: 0, of: 1, queue_depth: 0, accepts_work: true } },
-          running: [], queued: [],
-        });
-        return true;
-      }
-      if (ctx.url.pathname === '/v1/jobs' && req.method === 'POST') {
-        const body = JSON.parse((await ctx.readBody(req)).toString('utf-8'));
-        ctx.state.submitted.push(body);
-        ctx.send(res, 202, { job_id: 'job-1', status: 'queued' });
-        return true;
-      }
-      if (/^\/v1\/jobs\/[^/]+\/events$/.test(ctx.url.pathname) && req.method === 'GET') {
-        const sse = ctx.sseWriter(req, res);
-        const done = { artifacts: [], resident: 'zeroshot', fingerprint: 'zeroshot@abc1234' };
-        if (!state.omitDoneReference) {
-          done.reference = { name: 'zeroshot-mistborn', sha256: 'a'.repeat(64), seconds: 15.09 };
-        }
-        sse.frame('done', done);
-        sse.end();
-        return true;
-      }
-      return false;
-    });
-    const name = registerFake(fake.url);
-    try {
-      await fn({ name, fake, state });
-    } finally {
-      await fake.close();
-    }
-  }
-
-  await withFake({}, async ({ name, fake }) => {
-    await check('the transcript and the wav CROSS THE WIRE, in params.reference', async () => {
-      const got = await probe.loadHiggsVoiceOn(name, 'zeroshot-mistborn', userData);
-      assert.strictEqual(got.outcome, 'ok', got.message);
-      assert.strictEqual(fake.state.submitted.length, 1);
-      const body = fake.state.submitted[0];
-      assert.strictEqual(body.type, 'load-voice');
-      assert.strictEqual(body.model, 'zeroshot', 'the voice id is not `model` on the wire');
-      const sent = body.params.reference;
-      const expected = higgs.resolveHiggsModel('zeroshot-mistborn').voice.clips[0];
-      assert.strictEqual(sent.transcript, expected.transcript,
-        'the clip crossed without the catalog\'s book-exact text');
-      assert.strictEqual(sent.name, 'zeroshot-mistborn');
-      assert.ok(!sent.data.startsWith('data:'), 'a data: prefix is refused by the server');
-      const decoded = Buffer.from(sent.data, 'base64');
-      assert.strictEqual(decoded.subarray(0, 4).toString('ascii'), 'RIFF',
-        'what arrived is not the wav that is on disk');
-      assert.strictEqual(got.loaded.reference.name, 'zeroshot-mistborn',
-        'the done frame\'s resident clip did not reach the caller');
-      assert.strictEqual(got.loaded.reference.seconds, 15.09);
-    });
-
-    await check('a checkpoint load carries no reference at all', async () => {
-      fake.state.submitted.length = 0;
-      const got = await probe.loadHiggsVoiceOn(name, 'mistborn', userData);
-      assert.strictEqual(got.outcome, 'ok', got.message);
-      const body = fake.state.submitted[0];
-      assert.strictEqual(body.model, 'mistborn');
-      assert.strictEqual(body.params?.reference, undefined,
-        'a clip was sent for a voice whose speaker is in its weights (reference_not_allowed)');
-    });
-
-    await check('the ROW decides, and both mismatches are refused BEFORE the job', async () => {
-      const rows = await servers.crucibleClientFor(name, 'bookforge').voices();
-      // A reference-needing row handed a load with no clip.
-      const missing = refusal(() => voiceLoad.refuseMismatchedReference(
-        rows, { voice: 'zeroshot', reference: null }, name));
-      assert.strictEqual(missing.code, 'reference_required');
-      assert.match(missing.message, /model's OWN speaker/);
-      // A checkpoint row handed one.
-      const extra = refusal(() => voiceLoad.refuseMismatchedReference(
-        rows, { voice: 'mistborn', reference: { data: 'AA==', transcript: 'x', name: 'x' } }, name));
-      assert.strictEqual(extra.code, 'reference_not_allowed');
-      // A voice the server does not serve at all.
-      const unknown = refusal(() => voiceLoad.refuseMismatchedReference(
-        rows, { voice: 'nobody', reference: null }, name));
-      assert.strictEqual(unknown.code, 'crucible_unknown_voice');
-      assert.match(unknown.message, /mistborn, zeroshot/);
-    });
-  });
-
-  await withFake({ partialVoices: true }, async ({ name }) => {
-    await check('a voices row that does not state needs_reference is refused by name', async () => {
-      // This app's load door asks the row before it sends a clip, so a row
-      // that does not say is not read as "no clip": the SDK refuses it.
-      await assert.rejects(
-        () => servers.crucibleClientFor(name, 'bookforge').voices(),
-        /voices_needs_reference_missing/,
-        'a row with no needs_reference was read anyway');
-    });
-  });
-
-  await withFake({ omitDoneReference: true }, async ({ name }) => {
-    await check('a done frame with NO reference key is refused, not read as "no clip"', async () => {
-      const got = await probe.loadHiggsVoiceOn(name, 'zeroshot-mistborn', userData);
-      assert.strictEqual(got.outcome, 'refused');
-      assert.match(got.message, /predates/);
-      assert.match(got.message, /unknowable/);
-    });
-  });
-
-  // `residentClipOn` reaches the registry directly for the token, so the fake
-  // is named through `getServer` as well as through `crucibleClientFor`.
-  const realGetServer = servers.getServer;
-  await withFake({ residentReference: { name: 'the stranger', sha256: 'b'.repeat(64), seconds: 14.2 } },
-    async ({ name, fake }) => {
-      servers.getServer = (asked) => (asked === name
-        ? { name, url: fake.url, token: 'test-token-abcd' }
-        : realGetServer(asked));
-      try {
-        await check('WHICH clip is resident is readable — two clients, one card', async () => {
-          const got = await probe.residentClipOn(name);
-          assert.strictEqual(got.outcome, 'ok', got.message);
-          assert.strictEqual(got.clip.name, 'the stranger');
-          assert.strictEqual(got.clip.seconds, 14.2);
-        });
-      } finally {
-        servers.getServer = realGetServer;
-      }
-    });
-
-  await withFake({ residentReference: null }, async ({ name, fake }) => {
-    servers.getServer = (asked) => (asked === name
-      ? { name, url: fake.url, token: 'test-token-abcd' }
-      : realGetServer(asked));
-    try {
-      await check('a checkpoint on the card reports reference: null, which is an ANSWER', async () => {
-        const got = await probe.residentClipOn(name);
-        assert.strictEqual(got.outcome, 'ok', got.message);
-        assert.strictEqual(got.clip, null);
-      });
-    } finally {
-      servers.getServer = realGetServer;
-    }
-  });
+  /*
+   * 3. THE APP'S HALF STOOD HERE: the four catalog zero-shots (`zeroshot-*`), their clips under
+   * `<userData>/runtime/higgs-models/refs/`, and `probe.ts`'s `loadHiggsVoiceOn` / `residentClipOn`.
+   * All gone with BookForge's voice catalog (BF-16, 2026-12-13): the app lists no voice that needs a
+   * reference from the request, and a "use my own clip" option is a later story.
+   */
 
   // ───────────────────────────────────────────────────────────────────────────
   // 4. THE SDK TRIPWIRE — delete both raw readers the day this goes red
@@ -489,16 +250,15 @@ function refusal(fn) {
      * PHASE3-TTS.md §5's amendment puts `reference: {name, sha256, seconds}`
      * on `/v1/activity`'s `resident` block. The SDK's activity reader
      * builds `resident` out of four named fields and drops everything else, so
-     * BOTH clients read that one field with their own `fetch`:
-     * `electron/crucible/probe.ts`'s `residentClipOn` and
-     * `extension/src/crucible.ts`'s `residentClipOf`.
+     * the extension reads that one field with its own `fetch`:
+     * `extension/src/crucible.ts`'s `residentClipOf`. (The app's twin,
+     * `probe.ts`'s `residentClipOn`, went with the catalog zero-shots in BF-16.)
      *
-     * Neither is a second opinion — they read ONE field the SDK does not model
-     * and take everything else from `activity()` — and neither is worked
-     * around in the SDK's absence, which is what this check is for.
+     * It is not a second opinion — it reads ONE field the SDK does not model
+     * and takes everything else from `activity()`.
      *
      * WHEN THIS GOES RED, NOTHING HAS REGRESSED — IT IS THE FIX ARRIVING.
-     * Delete both readers, take the clip from `activity().resident.reference`,
+     * Delete the reader, take the clip from `activity().resident.reference`,
      * and delete this check. (`test-crucible-settings-seam.js`'s capability
      * tripwire expired exactly this way on 2026-09-14.)
      */
@@ -509,9 +269,8 @@ function refusal(fn) {
     const shaper = sdk.slice(at, at + 1400);
     assert.ok(!/reference/.test(shaper),
       'THE SDK NOW CARRIES resident.reference — which is what this check was waiting for.\n'
-      + '        Delete electron/crucible/probe.ts\'s `residentClipOn` and\n'
-      + '        extension/src/crucible.ts\'s `residentClipOf`, read the clip from\n'
-      + '        `activity().resident.reference` in both, and delete this check.');
+      + '        Delete extension/src/crucible.ts\'s `residentClipOf`, read the clip from\n'
+      + '        `activity().resident.reference`, and delete this check.');
 
     // The other half of the gap, stated so a reader of one is not surprised by
     // the other: the load job's `done` DOES reach us through the SDK, in

@@ -3013,7 +3013,9 @@ def _flag_registry():
                         "ARM is chosen by the platform inside the bridge — Mac MLX, Windows/WSL "
                         "SGLang — never by a flag here.",
                    metavar="NAME")
-    p.add_argument("--voice", help="voice id (a BookForge models.json id / model folder)",
+    p.add_argument("--voice", help="a Crucible voice id, exactly as GET /v1/voices lists it (BF-16: "
+                        "BookForge keeps no voice catalog). An id no enabled server lists is refused "
+                        "by name.",
                    metavar="ID")
     p.add_argument("--drama3-history", dest="drama3_history",
                    choices=["auto", "none", "anchor", "previous", "anchor+previous"],

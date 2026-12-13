@@ -2,6 +2,7 @@
  * Queue Types - Type definitions for the unified processing queue
  */
 
+import type { VoiceIdentity } from '@shared/crucible/voice-identity';
 import { AIProvider } from '../../../core/models/ai-config.types';
 
 /*
@@ -370,7 +371,9 @@ export interface TtsConversionConfig {
    */
   language: string;
   ttsEngine: string;        // e.g., 'xtts'
-  fineTuned: string;        // voice model e.g., 'ScarlettJohansson'
+  fineTuned: string;        // a Crucible voice id (BF-16), e.g. 'mistborn'
+  /** Which voice under that id (shared/crucible/voice-identity.ts); absent = by id alone. */
+  voiceIdentity?: VoiceIdentity;
   speed: number;
   /** Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts). */
   drama3History?: string;
@@ -587,6 +590,7 @@ export interface PrepareJobConfig {
   language: string;
   ttsEngine: string;
   fineTuned: string;
+  voiceIdentity?: VoiceIdentity;
   speed: number;
   enableTextSplitting: boolean;
   parallelMode?: 'sentences' | 'chapters';

@@ -53,6 +53,7 @@
 import type { ArtifactRef, FoundryJobLineage } from './engine-types';
 import { DRAMA3_HISTORY_CHOICES, isDrama3HistoryChoice, type Drama3HistoryChoice } from '../tts/drama3-history';
 import { assertRunnableTtsEngine } from '../tts/engine-caps';
+import { readVoiceIdentity, type VoiceIdentity } from '../crucible/voice-identity';
 
 /** The RVC pass, when the user asked for one. */
 export interface NarrationRvcSettings {
@@ -221,8 +222,14 @@ export interface NarrationRunBook {
 export interface NarrationRunSettings {
   readonly language: string;
   readonly ttsEngine: string;
-  /** The voice. Empty is refused by name rather than defaulted. */
+  /** The voice: a Crucible voice id (BF-16). Empty is refused by name rather than defaulted. */
   readonly voice: string;
+  /**
+   * WHICH VOICE UNDER THAT ID — the adapter, or the revision (`shared/crucible/voice-identity.ts`).
+   * The queue runs the book only on a server whose row for the id is this voice. Absent for a run
+   * that named the voice by id alone (the CLI, a saved default the servers did not answer for).
+   */
+  readonly voiceIdentity?: VoiceIdentity;
   /*
    * `device` WAS HERE AND IS GONE (Owen, 2026-09-19: *"we don't need device as
    * an option — that's decided by crucible configuration. we can just cut it.
@@ -337,8 +344,10 @@ export interface NarrationPrepareConfig {
   readonly type: 'prepare';
   readonly language: string;
   readonly ttsEngine: string;
-  /** The voice. Its band is what the chunks are packed to. */
+  /** The voice (a Crucible id). Its band is what the chunks are packed to. */
   readonly fineTuned: string;
+  /** Which voice under that id — see {@link NarrationRunSettings.voiceIdentity}. */
+  readonly voiceIdentity?: VoiceIdentity;
   readonly speed: number;
   readonly enableTextSplitting: boolean;
   readonly parallelMode: 'sentences';
@@ -414,8 +423,10 @@ export interface NarrationTtsConfig {
    */
   readonly language: string;
   readonly ttsEngine: string;
-  /** The voice. `fine_tuned` on e2a's side, which is where the name comes from. */
+  /** The voice: a Crucible voice id. The key's name is e2a's, kept because queue.json persists it. */
   readonly fineTuned: string;
+  /** Which voice under that id — see {@link NarrationRunSettings.voiceIdentity}. */
+  readonly voiceIdentity?: VoiceIdentity;
   readonly speed: number;
   readonly enableTextSplitting: boolean;
   readonly useParallel: boolean;
@@ -660,6 +671,8 @@ export function requireNarrationRun(
    * the same refusal the render door raises, one composition earlier.
    */
   assertRunnableTtsEngine(settings.ttsEngine);
+  // A persisted identity that is not one is refused by name, never read as "any voice by that id".
+  readVoiceIdentity(settings.voiceIdentity, `narration of ${book.epubPath}`);
   if (settings.ttsEngine === 'drama3' && !isDrama3HistoryChoice(settings.drama3History)) {
     throw new Error(
       `A Drama 3 run must say what each chunk hears of the book (history: ${DRAMA3_HISTORY_CHOICES.join(', ')}); `
@@ -735,6 +748,7 @@ export function narrationPrepareStep(
       language: settings.language,
       ttsEngine: settings.ttsEngine,
       fineTuned: settings.voice,
+      ...(settings.voiceIdentity === undefined ? {} : { voiceIdentity: settings.voiceIdentity }),
       speed: settings.speed,
       enableTextSplitting: true,
       parallelMode: 'sentences',
@@ -822,6 +836,7 @@ export function narrationTtsStep(
       language: settings.language,
       ttsEngine: settings.ttsEngine,
       fineTuned: settings.voice,
+      ...(settings.voiceIdentity === undefined ? {} : { voiceIdentity: settings.voiceIdentity }),
       speed: settings.speed,
       ...(settings.drama3History === undefined ? {} : { drama3History: settings.drama3History }),
       enableTextSplitting: true,

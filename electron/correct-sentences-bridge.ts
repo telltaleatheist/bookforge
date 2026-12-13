@@ -610,7 +610,7 @@ export async function generateCandidates(params: GenerateCandidatesParams): Prom
   const { processVenueHost } = await import('./crucible/generation-venue.js');
   const { crucibleVoiceLadder } = await import('./crucible/voice-ladder.js');
   const { readSessionRunVenue } = await import('./coverage-align-job.js');
-  const { higgsModelForJob } = await import('./higgs-models.js');
+  const { readVoiceIdentity } = await import('../shared/crucible/voice-identity.js');
 
   let runVenue;
   try {
@@ -618,12 +618,23 @@ export async function generateCandidates(params: GenerateCandidatesParams): Prom
   } catch (err) {
     return { success: false, candidates: [], error: (err as Error).message || String(err) };
   }
-  // For Higgs the voice is a CATALOG id resolved through the same function the
-  // render's argv uses (override included); every other engine is refused by
-  // name inside `crucibleVoiceFor`, and `fineTuned` is what it names.
-  // Both Crucible engines name their voice through the catalog (Drama 3 since 2026-12-08).
-  const voiceId = settings.ttsEngine === 'higgs' || settings.ttsEngine === 'drama3'
-    ? higgsModelForJob(settings).id : settings.fineTuned;
+  // THE SESSION'S VOICE IS A CRUCIBLE ID AND ITS IDENTITY (BF-16), exactly as the render recorded
+  // them, so a retake is asked of the same voice. A session rendered from a retired local override
+  // is refused by name: its weights were never a Crucible's.
+  if (settings.higgsOverride !== undefined) {
+    return {
+      success: false, candidates: [],
+      error: 'crucible_voice_is_an_override: this book was rendered from a Higgs override (weights on one '
+        + 'machine), and a Crucible renders only the voices it publishes, so it cannot re-read a sentence.',
+    };
+  }
+  const voiceId = settings.fineTuned;
+  let voiceIdentity;
+  try {
+    voiceIdentity = readVoiceIdentity(settings.voiceIdentity, `voice "${voiceId}"`);
+  } catch (err) {
+    return { success: false, candidates: [], error: (err as Error).message || String(err) };
+  }
 
   let ladder;
   try {
@@ -632,6 +643,7 @@ export async function generateCandidates(params: GenerateCandidatesParams): Prom
       host: processVenueHost(),
       ttsEngine: settings.ttsEngine,
       voiceId,
+      ...(voiceIdentity === undefined ? {} : { voiceIdentity }),
     });
   } catch (err) {
     return { success: false, candidates: [], error: (err as Error).message || String(err) };
@@ -671,6 +683,7 @@ export async function generateCandidates(params: GenerateCandidatesParams): Prom
       renderId: session.sessionId!,
       ttsEngine: settings.ttsEngine,
       voiceId,
+      ...(voiceIdentity === undefined ? {} : { voiceIdentity }),
       language: settings.language,
       chunks: indices.map((i) => ({ index: i, text: overrideMap[i] ?? storedChunks[i] })),
       targetDir: base,

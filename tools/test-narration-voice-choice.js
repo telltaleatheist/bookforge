@@ -1,27 +1,23 @@
 #!/usr/bin/env node
 /**
- * A VOICE THE PICKER OFFERS IS A VOICE THE VALIDATOR ACCEPTS.
+ * A VOICE THE PICKER OFFERS IS A VOICE THE VALIDATOR ACCEPTS — and the servers' list is the only list.
  *
  *   npx tsc -p tsconfig.electron.json && node tools/test-narration-voice-choice.js
  *
- * ── The bug this pins ───────────────────────────────────────────────────────
+ * ── What this pins ──────────────────────────────────────────────────────────
  *
- * The narration modal drew its dropdown from the SERVERS' picker — one
- * `GET /v1/voices` per enabled Crucible server, asked on every open — and then
- * validated the chosen voice against the flat LOCAL catalog. Two lists, two
- * authorities, and a user could see the gap from either side:
+ * The narration modal once drew its dropdown from the SERVERS' picker and validated against the
+ * flat LOCAL catalog, so a voice could be offered and then refused about a machine that was never
+ * going to render it. Since BF-16 (Owen, 2026-12-11: *"crucible … just report the voices that are
+ * available and bookforge … just list those voices"*) there is no local catalog at all:
+ * `shared/tts/voice-choice.ts` builds the offer from the servers' answer and validates against the
+ * same object.
  *
- *   - a voice a server serves that this box's catalog does not list was OFFERED
- *     and then refused, *"is not a Higgs voice on this machine"* — a sentence
- *     about a machine that was never going to render it;
- *   - a voice the PICKER marks unavailable (the 3090 has it, the weights are
- *     not pulled) was judged by the CATALOG's `unavailable`, which knows only
- *     about this disk, so the refusal sent the operator to the wrong machine.
+ * A row's value is `voiceChoiceKey(id, identity)` (`shared/crucible/voice-identity.ts`). A saved
+ * default or a render's provenance carries only the Crucible id, and Owen's ruling 7 says such an id
+ * just works when the servers list it, and is refused BY NAME when they do not — never substituted.
  *
- * `shared/tts/voice-choice.ts` makes the offer once and both halves read it.
- * This suite drives that module directly — it is pure, no Angular, no IPC — and
- * asserts the PROPERTY rather than the wording: offered ⇒ accepted, and a
- * refusal carries the words of whoever refused.
+ * Pure: no Angular, no IPC. The modal's one source-level shape is pinned at the end.
  */
 'use strict';
 const assert = require('assert');
@@ -30,11 +26,13 @@ const path = require('path');
 
 const REPO = path.resolve(__dirname, '..');
 const MOD = path.join(REPO, 'dist', 'shared', 'tts', 'voice-choice.js');
-if (!fs.existsSync(MOD)) {
+const ID = path.join(REPO, 'dist', 'shared', 'crucible', 'voice-identity.js');
+if (!fs.existsSync(MOD) || !fs.existsSync(ID)) {
   console.error('Compile first: npx tsc -p tsconfig.electron.json');
   process.exit(1);
 }
 const vc = require(MOD);
+const vi = require(ID);
 
 let passed = 0;
 let failed = 0;
@@ -49,177 +47,146 @@ function check(name, fn) {
   }
 }
 
-/** A picker answer, as `narrationVoicePicker` builds it. */
+/** A picker answer, as `buildVoicePicker` builds it. */
 function picker(sections, { missing = [], complete = true, engines = ['higgs'] } = {}) {
   return { sections, engines, missing, complete, askedAt: new Date().toISOString() };
 }
-const pv = (value, { label = value, unavailable = null, servers = ['3090 Ti'], engine = 'higgs' } = {}) =>
-  ({ value, label, servers, unavailable, engine });
-const section = (label, voices, { locks = false, servers = ['3090 Ti'] } = {}) =>
-  ({ label, servers, locks, voices });
-/** The offer as the modal builds it with an engine selected; Higgs unless a check says otherwise. */
-const offerFor = (p, catalog, engine = 'higgs') => vc.voiceOffer(p, catalog, engine);
+/** One picker row. Identity defaults to a revision of its own. */
+function pv(voice, {
+  label = voice, unavailable = null, servers = ['pc'], engine = 'higgs',
+  identity = { adapter: null, revision: `rev-${voice}` }, chosenLabel,
+} = {}) {
+  return {
+    value: vi.voiceChoiceKey(voice, identity), voice, identity, label, servers, unavailable, engine,
+    ...(chosenLabel ? { chosenLabel } : {}),
+  };
+}
+const section = (label, voices, { locks = false, servers = ['pc'] } = {}) => ({ label, servers, locks, voices });
+const offerFor = (p, engine = 'higgs') => vc.voiceOffer(p, engine);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. Offered ⇒ accepted. The whole point of the module.
+console.log('offered ⇒ accepted');
 // ─────────────────────────────────────────────────────────────────────────────
-console.log('the servers answered');
 
-check('a voice the picker offers is ACCEPTED even when the local catalog lacks it', () => {
-  /*
-   * THE EXACT DEFECT. `mistborn` is served by the 3090 and is not in this
-   * machine's shipped catalog (the catalog below holds only `deathstalker`).
-   * Before the one-list rule this was drawn in the dropdown and then refused
-   * with "is not a Higgs voice on this machine".
-   */
-  const offer = offerFor(
-    picker([section('3090 Ti', [pv('mistborn'), pv('deathstalker')])]),
-    [{ value: 'deathstalker', label: 'Deathstalker' }],
-  );
-  assert.strictEqual(offer.source, 'servers');
-  assert.ok(vc.offerCarries(offer, 'mistborn'), 'the offer does not carry the voice it drew');
-  assert.strictEqual(vc.refuseVoiceChoice(offer, 'mistborn', 'Higgs'), null,
-    'a voice the dropdown offered was refused');
-});
-
-check('every voice in every section is accepted — no section is validated away', () => {
+check('a row\'s own value is accepted, in every section', () => {
+  const rows = [pv('deathstalker', { servers: ['pc', 'mac'] }), pv('mistborn', { servers: ['mac'] })];
   const offer = offerFor(picker([
-    section('Every server', [pv('deathstalker'), pv('default')], { servers: ['3090 Ti', 'M1 Ultra'] }),
-    section('M1 Ultra', [pv('mistborn')], { locks: true, servers: ['M1 Ultra'] }),
-  ]), []);
-  for (const v of ['deathstalker', 'default', 'mistborn']) {
-    assert.strictEqual(vc.refuseVoiceChoice(offer, v, 'Higgs'), null, `${v} was refused`);
+    section('Every server', [rows[0]], { servers: ['pc', 'mac'] }),
+    section('mac', [rows[1]], { locks: true, servers: ['mac'] }),
+  ]));
+  assert.strictEqual(offer.source, 'servers');
+  for (const r of rows) {
+    assert.ok(vc.offerCarries(offer, r.value), `${r.voice}: the offer does not carry the row it drew`);
+    assert.strictEqual(vc.refuseVoiceChoice(offer, r.value, 'Higgs'), null, `${r.voice} was refused`);
   }
 });
 
-check('a voice the picker marks unavailable is refused IN THE PICKER\'S WORDS', () => {
-  /*
-   * The server's sentence, not the catalog's. "pull the weights on the 3090"
-   * and "no reference clip on this machine" send a person to two different
-   * places, and the catalog only ever knows the second.
-   */
+check('a BARE Crucible id (a saved default, a provenance) resolves to the one voice listed under it', () => {
+  const ds = pv('deathstalker');
+  const offer = offerFor(picker([section('pc', [ds])]));
+  assert.strictEqual(vc.refuseVoiceChoice(offer, 'deathstalker', 'Higgs'), null);
+  const resolved = vc.resolveVoiceChoice(offer, 'deathstalker');
+  assert.strictEqual(resolved.kind, 'voice');
+  assert.deepStrictEqual(resolved.row.identity, ds.identity, 'the bare id must resolve to the row\'s identity');
+  assert.strictEqual(vc.shownVoiceValue(offer, 'deathstalker'), ds.value,
+    'the dropdown must show the row, not an unmatched bare id');
+});
+
+check('a bare id the servers list as TWO different voices is not guessed — the person picks', () => {
   const offer = offerFor(picker([
-    section('3090 Ti', [pv('mistborn', {
-      label: 'Mistborn',
-      unavailable: '3090 Ti: the weights are not pulled. Pull them on that host.',
-    })]),
-  ]), [{ value: 'mistborn', label: 'Mistborn', unavailable: 'no reference clip on this machine' }]);
+    section('pc', [pv('mistborn-drama3', { identity: { adapter: 'aaaaaaaaaaaa', revision: null }, chosenLabel: 'Mistborn (pc)' })]),
+    section('mac', [pv('mistborn-drama3', { identity: { adapter: 'bbbbbbbbbbbb', revision: null }, chosenLabel: 'Mistborn (mac)' })]),
+  ]));
+  const why = vc.refuseVoiceChoice(offer, 'mistborn-drama3', 'Drama 3');
+  assert.ok(why, 'an ambiguous bare id was resolved by guessing');
+  assert.match(why, /2 different voices/);
+  assert.match(why, /Mistborn \(pc\)/);
+  assert.match(why, /Mistborn \(mac\)/);
+});
+
+check('a KEY the servers no longer list is refused — never re-matched by id to another voice', () => {
+  const offer = offerFor(picker([section('pc', [pv('sigma', { identity: { adapter: null, revision: 'new' } })])]));
+  const stale = vi.voiceChoiceKey('sigma', { adapter: null, revision: 'old' });
+  const why = vc.refuseVoiceChoice(offer, stale, 'Higgs');
+  assert.ok(why, 'a changed voice was accepted under its old identity');
+  assert.match(why, /"sigma"/, 'the refusal names the voice by its id, not its key');
+  assert.match(why, /never replaced/);
+});
+
+check('an id NO server lists is refused BY NAME (ruling 7), and the sentence names the servers', () => {
+  const offer = offerFor(picker([section('pc', [pv('deathstalker')])]));
+  for (const retired of ['default', 'zeroshot-mistborn', 'leah']) {
+    const why = vc.refuseVoiceChoice(offer, retired, 'Higgs');
+    assert.ok(why, `${retired}: a voice nothing serves was accepted`);
+    assert.match(why, new RegExp(`"${retired}"`), 'the refusal does not name the voice');
+    assert.match(why, /Crucible server/);
+    assert.match(why, /never replaced/);
+  }
+});
+
+check('a voice the picker greys out is refused IN THE SERVER\'S WORDS', () => {
+  const offer = offerFor(picker([section('pc', [pv('mistborn', {
+    label: 'Mistborn', servers: [],
+    unavailable: 'pc: the weights are not pulled. Pull them on that host.',
+  })])]));
   const why = vc.refuseVoiceChoice(offer, 'mistborn', 'Higgs');
   assert.ok(why, 'an unavailable voice was accepted');
-  assert.match(why, /3090 Ti/, 'the refusal does not name the machine that refused');
-  assert.match(why, /weights are not pulled/, "the refusal is not the server's sentence");
-  assert.ok(!/reference clip/.test(why),
-    "the CATALOG's reason was used for a voice the servers answered about");
+  assert.match(why, /pc: the weights are not pulled/, 'the refusal is not the server\'s sentence');
 });
 
-check('a voice NO server serves is refused, and the sentence names the servers', () => {
-  const offer = offerFor(picker([section('3090 Ti', [pv('deathstalker')])]), []);
-  const why = vc.refuseVoiceChoice(offer, 'leah', 'Higgs');
-  assert.ok(why, 'a voice nothing serves was accepted');
-  assert.match(why, /leah/, 'the refusal does not name the voice');
-  assert.match(why, /Crucible server/,
-    'the refusal blames this machine for a render that happens on a server');
-  assert.match(why, /never replaced/,
-    'the refusal does not state the rule that the choice is not substituted');
+check('a voice greyed on one server and live on another resolves to the LIVE row', () => {
+  const identity = { adapter: null, revision: 'same' };
+  const offer = offerFor(picker([
+    section('pc', [pv('sigma', { identity, unavailable: 'pc: not installed', servers: ['mac'] })]),
+    section('mac', [pv('sigma', { identity, servers: ['mac'] })]),
+  ]));
+  assert.strictEqual(vc.refuseVoiceChoice(offer, vi.voiceChoiceKey('sigma', identity), 'Higgs'), null);
+  assert.strictEqual(vc.refuseVoiceChoice(offer, 'sigma', 'Higgs'), null);
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 2. No servers answered — the catalog, said as the catalog
-// ─────────────────────────────────────────────────────────────────────────────
-console.log('nobody answered');
-
-check('the catalog is the offer, and it says so', () => {
-  const offer = offerFor(null, [
-    { value: 'deathstalker', label: 'Deathstalker' },
-    { value: 'default', label: 'Default' },
-  ]);
-  assert.strictEqual(offer.source, 'catalog');
-  assert.strictEqual(offer.sections.length, 1, 'the catalog invented sections it cannot know');
-  assert.strictEqual(offer.sections[0].locks, false,
-    'a list that cannot see a server claimed to lock a venue');
-  assert.strictEqual(vc.refuseVoiceChoice(offer, 'deathstalker', 'Higgs'), null);
+check('the offer carries only the selected engine\'s voices', () => {
+  const p = picker([section('mac', [pv('deathstalker'), pv('deathstalker-drama3', { engine: 'drama3' })])],
+    { engines: ['drama3', 'higgs'] });
+  assert.deepStrictEqual(vc.offeredVoices(offerFor(p, 'higgs')).map((v) => v.voice), ['deathstalker']);
+  assert.deepStrictEqual(vc.offeredVoices(offerFor(p, 'drama3')).map((v) => v.voice), ['deathstalker-drama3']);
+  assert.ok(vc.refuseVoiceChoice(offerFor(p, 'drama3'), 'deathstalker', 'Drama 3'),
+    'a Higgs voice was accepted for a Drama 3 run');
 });
 
-check("a catalog refusal names THIS MACHINE's catalog, not a server", () => {
-  const offer = offerFor(null, [{ value: 'deathstalker', label: 'Deathstalker' }]);
-  const why = vc.refuseVoiceChoice(offer, 'mistborn', 'Higgs');
-  assert.match(why, /catalog/, 'the catalog refusal does not say where it looked');
-  assert.ok(!/Crucible server/.test(why),
-    'the catalog spoke for servers it never asked');
-});
-
-check("a catalog voice with no clip is refused in the CATALOG's words", () => {
-  const offer = offerFor(null, [{
-    value: 'zeroshot-deathstalker',
-    label: 'Deathstalker (Zero-shot) — not installed yet',
-    unavailable: 'no clip at <userData>/runtime/higgs-models/refs/ds.wav. Record one first.',
-  }]);
-  const why = vc.refuseVoiceChoice(offer, 'zeroshot-deathstalker', 'Higgs');
-  assert.match(why, /no clip at/, 'the local reason was dropped');
-  assert.ok(!/not installed yet/.test(why),
-    'the label\'s own tail is restated a few words before the reason, twice');
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 3. The two silences, which must NOT refuse
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('while the answer is still arriving');
+// ─────────────────────────────────────────────────────────────────────────────
 
-check('an EMPTY offer refuses nothing — it is not evidence', () => {
-  // The servers are asked on every open and the catalog loads asynchronously.
-  // Refusing on "the list has nothing in it" would block the button for the
-  // second the modal takes to fill, and would clear a perfectly good voice.
-  assert.strictEqual(vc.refuseVoiceChoice(offerFor(null, []), 'deathstalker', 'Higgs'), null);
-  assert.strictEqual(vc.refuseVoiceChoice(offerFor(picker([]), []), 'deathstalker', 'Higgs'), null);
-});
-
-check('the servers\' list offers only the selected engine\'s voices (Drama 3, 2026-12-08)', () => {
-  const p = picker([
-    section('Every server', [pv('deathstalker')], { servers: ['3090 Ti', 'M1 Ultra'] }),
-    section('M1 Ultra', [pv('deathstalker-drama3', { engine: 'drama3' })], { locks: true, servers: ['M1 Ultra'] }),
-  ], { engines: ['higgs', 'drama3'] });
-  const higgs = offerFor(p, [], 'higgs');
-  assert.deepStrictEqual(vc.offeredVoices(higgs).map((v) => v.value), ['deathstalker']);
-  assert.deepStrictEqual(higgs.sections.map((s) => s.label), ['Every server'], 'an emptied section is still drawn');
-  const drama3 = offerFor(p, [], 'drama3');
-  assert.deepStrictEqual(vc.offeredVoices(drama3).map((v) => v.value), ['deathstalker-drama3']);
-  assert.ok(vc.refuseVoiceChoice(drama3, 'deathstalker', 'Drama 3'), 'a Higgs voice was accepted for a Drama 3 run');
+check('before the servers answer there is nothing to offer, and nothing is refused on it', () => {
+  const unasked = offerFor(null);
+  assert.strictEqual(unasked.source, 'unasked');
+  assert.deepStrictEqual(unasked.sections, [], 'a list appeared from somewhere other than the servers');
+  assert.strictEqual(vc.refuseVoiceChoice(unasked, 'deathstalker', 'Higgs'), null);
+  assert.strictEqual(vc.refuseVoiceChoice(offerFor(picker([])), 'deathstalker', 'Higgs'), null);
 });
 
 check('NO voice at all is always refused, whoever is answering', () => {
-  // `selectEngine` clears the voice on purpose rather than substituting one;
-  // this is the sentence that says so. It must not depend on the list.
-  for (const offer of [offerFor(null, []), offerFor(picker([section('3090 Ti', [pv('x')])]), [])]) {
+  for (const offer of [offerFor(null), offerFor(picker([section('pc', [pv('deathstalker')])]))]) {
     const why = vc.refuseVoiceChoice(offer, '', 'Higgs');
-    assert.ok(why, 'an empty voice was accepted');
-    assert.match(why, /Higgs/, 'the refusal does not name the engine');
+    assert.ok(why, 'an empty choice was accepted');
+    assert.match(why, /No Higgs voice is chosen/);
   }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4. The modal reads the ONE list — source-level, because it is a component
-// ─────────────────────────────────────────────────────────────────────────────
 console.log('the modal');
+// ─────────────────────────────────────────────────────────────────────────────
 
-check('the dropdown and both validators read the same computed', () => {
-  /*
-   * SOURCE-LEVEL: an Angular component cannot be require()d under plain node.
-   * What is pinned is the shape that made the bug possible — the modal drawing
-   * from one list and asking another. `voicesFor` may appear exactly once, in
-   * `offer`, which is where the catalog half of the offer comes from.
-   */
+check('the dropdown and the validator read the same computed, and no catalog is read', () => {
   const src = fs.readFileSync(path.join(REPO, 'src', 'app', 'features', 'studio', 'components',
     'narration-modal', 'narration-modal.component.ts'), 'utf-8');
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-  const voicesFor = (code.match(/this\.voices\.voicesFor\(/g) || []).length;
-  assert.strictEqual(voicesFor, 1,
-    `the modal reads the flat catalog ${voicesFor} times; exactly one (inside \`offer\`) is right`);
-  assert.ok(/voiceOffer\(this\.voices\.voicePicker\(\)/.test(code),
+  assert.ok(!/voicesFor\(|higgsVoices|voices\.load\(\)/.test(code), 'the modal reads a local voice list again');
+  assert.ok(/voiceOffer\(this\.voices\.voicePicker\(\), this\.engine\(\)\)/.test(code),
     'the modal does not build its offer from the servers\' picker');
-  assert.ok(/refuseVoiceChoice\(this\.offer\(\)/.test(code),
-    'the modal does not validate against the offer it drew');
-  assert.ok(!/picker\.sections\.map/.test(code),
-    'the dropdown reads the picker directly again, beside the offer');
+  assert.ok(/refuseVoiceChoice\(this\.offer\(\)/.test(code), 'the modal does not validate against the offer it drew');
+  assert.ok(/loadVoicePicker\(\)/.test(code), 'the modal does not ask the servers when it opens');
+  assert.ok(!/picker\.sections\.map/.test(code), 'the dropdown reads the picker directly again, beside the offer');
 });
 
 console.log(

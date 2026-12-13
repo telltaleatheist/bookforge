@@ -132,7 +132,10 @@ import {
   DEFAULT_DRAMA3_HISTORY_CHOICE, DRAMA3_HISTORY_CHOICES, DRAMA3_HISTORY_LABELS, isDrama3HistoryChoice,
   type Drama3HistoryChoice,
 } from '@shared/tts/drama3-history';
-import { voiceOffer, refuseVoiceChoice, offerCarries } from '@shared/tts/voice-choice';
+import {
+  voiceOffer, refuseVoiceChoice, offerCarries, resolveVoiceChoice, shownVoiceValue,
+} from '@shared/tts/voice-choice';
+import { readVoiceChoice } from '@shared/crucible/voice-identity';
 import { DEFAULT_CHAPTER_GAP, MAX_CHAPTER_GAP } from '@shared/audio/chapter-gap';
 
 /**
@@ -369,10 +372,18 @@ function fileName(fullPath: string): string {
                 <desktop-select
                   [options]="voiceOptions()"
                   [disabled]="!narrate()"
-                  [ngModel]="voice()"
+                  [ngModel]="shownVoice()"
                   (ngModelChange)="onVoiceChosen($event)"
                   placeholder="Choose a voice"
                 />
+                <!--
+                  THE SERVERS COULD NOT BE ASKED AT ALL. There is no catalog behind
+                  the list any more (BF-16), so this is said rather than drawn as an
+                  empty dropdown.
+                -->
+                @if (voicePickerError(); as err) {
+                  <p class="nm-hint warn">{{ err }}</p>
+                }
                 <!--
                   WHICH MACHINES ARE MISSING FROM THAT LIST. Never silent: a
                   server that did not answer contributes no voices, so a voice
@@ -1186,21 +1197,16 @@ export class NarrationModalComponent {
 
 
   constructor() {
-    // The catalog is the machine's, loaded once per app; asking again is free.
-    void this.voices.load();
     /*
-     * AND THE SERVERS' OWN ANSWER, asked EVERY time this modal opens.
+     * THE SERVERS' OWN ANSWER, asked EVERY time this modal opens (BF-16: the only voice list).
      *
-     * Separate from the line above and deliberately not deduped: the catalog is
-     * a shipped file, this is one `GET /v1/voices` per enabled Crucible server.
-     * The answer changes when a machine wakes, when a server is switched on and
-     * when weights finish pulling, so a per-app cache would go stale in exactly
+     * Deliberately not deduped: one `GET /v1/voices` per enabled Crucible
+     * server. The answer changes when a machine wakes, when a server is switched
+     * on and when a voice is pulled, so a per-app cache would go stale in exactly
      * the situations the operator opened the modal to act on.
      *
-     * Not awaited. The flat catalog list draws immediately and the grouped list
-     * replaces it when the machines answer — a modal that showed no voices at
-     * all until a sleeping Mac timed out would be a worse bug than the one this
-     * fixes.
+     * Not awaited. The rest of the dialog draws at once; the voice list fills
+     * when the machines answer, and says so if they cannot be asked.
      */
     void this.voices.loadVoicePicker();
     /*
@@ -1246,6 +1252,20 @@ export class NarrationModalComponent {
   onChapterGapInput(value: number): void {
     this.chapterGap.set(value);
   }
+
+  /**
+   * THE VOICE THIS RUN RECORDS: the Crucible id, and its identity when the servers' answer names one.
+   *
+   * Resolved against the offer, so a bare id from a saved default records the identity of the one
+   * voice the servers list under it. With no answer from the servers the choice is read as it stands:
+   * a picker key still carries its identity; a bare id carries none, and the queue places it by id
+   * alone (Owen's ruling 7). `stageRefusal` has already refused an id the servers do not list.
+   */
+  readonly chosenVoice = computed(() => {
+    const resolved = resolveVoiceChoice(this.offer(), this.voice());
+    if (resolved.kind === 'voice') return { voice: resolved.row.voice, identity: resolved.row.identity };
+    return readVoiceChoice(this.voice());
+  });
 
   /** The user picked a voice — see {@link voiceChosen}. */
   onVoiceChosen(value: string): void {
@@ -1404,17 +1424,24 @@ export class NarrationModalComponent {
    * machine. `shared/tts/voice-choice.ts` holds both halves and the wording of
    * every refusal; this is the only place either is built.
    */
-  private readonly offer = computed(() =>
-    voiceOffer(this.voices.voicePicker(), this.voices.voicesFor(this.engine()), this.engine()));
+  private readonly offer = computed(() => voiceOffer(this.voices.voicePicker(), this.engine()));
+
+  /**
+   * The value the dropdown shows: the chosen row's key. A saved default or a render's provenance is
+   * a bare Crucible id, and it shows as the one voice the servers list under it (Owen's ruling 7).
+   */
+  readonly shownVoice = computed(() => shownVoiceValue(this.offer(), this.voice()));
+
+  /** Why the servers could not be asked for their voices, or null. */
+  readonly voicePickerError = computed(() => this.voices.voicePickerError());
 
   /**
    * The voices this engine can be asked for.
    *
-   * A voice carrying `unavailable` is rendered DISABLED with the reason as its
-   * tooltip rather than dropped: a Higgs catalog entry whose artifact has not
-   * landed is a voice everyone is waiting for, and silently omitting it leaves
-   * nothing anywhere saying it exists. `stageRefusal` refuses it as well, for
-   * the case where it arrives from a saved preset rather than a click.
+   * A voice carrying `unavailable` is rendered DISABLED with the server's reason
+   * as its tooltip rather than dropped (Owen's ruling 1): a voice that is there
+   * but cannot load is one somebody is waiting for. `stageRefusal` refuses it as
+   * well, for the case where it arrives from a saved choice rather than a click.
    */
   readonly voiceOptions = computed<DesktopSelectItems>(() => {
     /*
@@ -1423,11 +1450,10 @@ export class NarrationModalComponent {
      * computed. Until 2026-09-19 this built the grouped list and they built a
      * different flat one.
      *
-     * Owen's ruling, 2026-09-15: voices are grouped by the SET of Crucible
-     * servers that can render them, and a voice only one server serves LOCKS
-     * the venue to it. The catalog has no sections and no servers, so it
-     * answers one unlabelled group — which is why an empty label is drawn as a
-     * flat list rather than a group with no heading.
+     * Owen's rulings, 2026-12-13 (BF-16): a voice the same and available on
+     * every server that answered is under "Every server"; any other voice is
+     * under its server's name, and a section whose voices render only there says
+     * so in its heading.
      */
     const offer = this.offer();
     const asOption = (v: { value: string; label: string; unavailable: string | null; chosenLabel?: string }) => ({
@@ -1436,9 +1462,6 @@ export class NarrationModalComponent {
       ...(v.chosenLabel ? { valueLabel: v.chosenLabel } : {}),
       ...(v.unavailable ? { disabled: true, title: v.unavailable } : {}),
     });
-    if (offer.sections.length === 1 && offer.sections[0]!.label === '') {
-      return offer.sections[0]!.voices.map(asOption);
-    }
     return offer.sections.map((section) => ({
       // The lock is stated in the heading, where it is read BEFORE the choice
       // is made. A tooltip on the option would arrive after.
@@ -1914,7 +1937,8 @@ export class NarrationModalComponent {
   private rememberChoices(): void {
     this.settings.updatePipelineDefaults({
       ttsEngine: this.engine(),
-      ttsVoice: this.voice(),
+      // The Crucible id alone: a saved voice is resolved against the servers' answer next time.
+      ttsVoice: this.chosenVoice().voice,
       ttsSpeed: this.speed(),
       drama3HistoryChoice: this.drama3History(),
       rvcEnhancementEnabled: this.rvcEnabled(),
@@ -2049,7 +2073,9 @@ export class NarrationModalComponent {
       const settings: NarrationRunSettings = {
         language: RUN_LANGUAGE,
         ttsEngine: this.engine(),
-        voice: this.voice(),
+        // THE CRUCIBLE ID AND WHICH VOICE UNDER IT (BF-16): the queue runs it only where they match.
+        voice: this.chosenVoice().voice,
+        ...(this.chosenVoice().identity !== undefined ? { voiceIdentity: this.chosenVoice().identity! } : {}),
         speed: this.speed(),
         // Drama 3 only, and always stated there (BF-17).
         ...(this.engine() === 'drama3' ? { drama3History: this.drama3History() } : {}),

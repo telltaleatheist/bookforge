@@ -1365,7 +1365,7 @@ realScenario('real-render-stop', 'a Stop mid-render of three chunks: the job end
   const run = render.runCrucibleRender({
     server: REAL_SERVER,
     renderId: 'chaos-real-render',
-    voice: 'mistborn',
+    voice: 'mistborn', jobVoice: { engine: 'higgs' },
     language: 'en',
     chunks,
     sentencesDir: dir,

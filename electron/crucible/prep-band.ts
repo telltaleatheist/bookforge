@@ -98,8 +98,10 @@
  * failing four other books because one server's token is stale.
  */
 import type { RankedServerRow } from '../../shared/crucible/settings-wire';
-import type { CrucibleStatedBand } from '../higgs-models';
+import type { CrucibleStatedBand } from '../narration-prep-budget';
 import type { VenueBecause } from './venue-decision';
+import type { VoiceIdentity } from '../../shared/crucible/voice-identity';
+import { voiceVenueVerdict, type VoiceVenueEntry } from './voice-venues';
 
 /**
  * WHY THE BOOK WAS PACKED TO THIS MACHINE'S NUMBERS — written onto the session
@@ -188,7 +190,29 @@ export interface PrepBandHost<V extends { readonly server: string }> {
    * nothing answered and the operator cannot see it in a list of what was tried.
    */
   roster(): readonly RankedServerRow[];
+  /**
+   * Every registered server's answer about this book's voice (`voice-venues.ts`), asked only when a
+   * server this book is bound to does not serve the voice — to tell "wait for the server that has it"
+   * from "no server has it at all" (BF-16, Owen's ruling 5).
+   */
+  voiceVenues(): Promise<readonly VoiceVenueEntry[]>;
+  /** The identity the book was queued with, for the sentences; absent = by id alone. */
+  readonly identity?: VoiceIdentity;
 }
+
+/**
+ * THE REFUSALS THAT MEAN "THIS SERVER DOES NOT SERVE THE VOICE" — the row is absent, is a different
+ * voice under the id, is on another engine, or cannot load. A server that answered one of these did
+ * not fail; it is simply not a venue for this book.
+ */
+const NOT_THIS_VOICE = new Set([
+  'crucible_unknown_voice',
+  'crucible_voice_differs',
+  'crucible_voice_engine_mismatch',
+  'crucible_voice_engine_unsupported',
+  'crucible_voice_not_loadable',
+  'crucible_voice_not_installed',
+]);
 
 /** A refusal's `code`, whatever class it arrived in. */
 function codeOf(err: unknown): string | undefined {
@@ -298,9 +322,30 @@ async function packedFor<V extends { readonly server: string }>(
   try {
     band = await host.band(server);
   } catch (err) {
+    if (NOT_THIS_VOICE.has(codeOf(err) ?? '')) throw await voiceElsewhere(err, voice, host);
     throw statedNothing(err, voice, server, host);
   }
   return { venue: await host.venueFor(server), band, because };
+}
+
+/**
+ * THE SERVER THIS BOOK IS BOUND TO DOES NOT SERVE ITS VOICE (BF-16, Owen's ruling 5). The book is not
+ * moved — a named or held server is an instruction — so it WAITS, naming the servers that have the
+ * voice, unless no enabled server has it at all: that is a misconfiguration, and the server's own
+ * refusal is thrown so the row fails by name.
+ */
+async function voiceElsewhere<V extends { readonly server: string }>(
+  err: unknown,
+  voice: string,
+  host: PrepBandHost<V>,
+): Promise<unknown> {
+  const verdict = voiceVenueVerdict(await host.voiceVenues(), voice, host.identity);
+  if (verdict.kind === 'nowhere') return new Error(`${verdict.sentence} (${(err as Error)?.message ?? String(err)})`);
+  const said = verdict.kind === 'serves'
+    ? `${(err as Error)?.message ?? String(err)}. ${verdict.servers.join(', ')} ${verdict.servers.length === 1 ? 'has' : 'have'} it; `
+      + 'send the book back to Pending and choose a server that has the voice'
+    : verdict.line;
+  return new PrepBandUnavailable(said);
 }
 
 /**
@@ -327,6 +372,8 @@ async function tightestAmongEnabled<V extends { readonly server: string }>(
   const silent: string[] = [];
   let held: unknown;
   let refused: unknown;
+  /** The first server that answered "I do not serve this voice" (BF-16), kept apart from other refusals. */
+  let lacksVoice: unknown;
   let best: { server: string; band: CrucibleStatedBand } | undefined;
   let stated = 0;
   for (const row of enabled) {
@@ -344,6 +391,7 @@ async function tightestAmongEnabled<V extends { readonly server: string }>(
       // A server that ANSWERED and refused by name is not in the park sentence:
       // its refusal is thrown instead of that sentence when nothing states a
       // band, and "did not answer" would be a false thing to say about it.
+      else if (NOT_THIS_VOICE.has(codeOf(err) ?? '')) lacksVoice ??= err;
       else refused ??= err;
       continue;
     }
@@ -374,6 +422,11 @@ async function tightestAmongEnabled<V extends { readonly server: string }>(
    */
   if (held !== undefined) throw held;
   if (refused !== undefined) throw refused;
+  /*
+   * EVERY SERVER THAT ANSWERED SAID IT DOES NOT SERVE THIS VOICE (BF-16, ruling 5): wait when one has
+   * it (not loadable yet) or one was silent; fail by name only when no enabled server has it at all.
+   */
+  if (lacksVoice !== undefined) throw await voiceElsewhere(lacksVoice, voice, host);
   throw new PrepBandUnavailable(prepBandParkLine(voice, silent, switchedOff(host.roster())));
 }
 

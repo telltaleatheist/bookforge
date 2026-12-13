@@ -60,8 +60,11 @@ import {
   VenueDecisionRefusal,
   decideVenueAmongEnabled,
   type VenueBecause,
+  type VenueVoice,
   type VenueWords,
 } from './venue-decision';
+import { readVoiceVenues, type VoiceVenueEntry } from './voice-venues';
+import type { VoiceIdentity } from '../../shared/crucible/voice-identity';
 
 /**
  * Where one render's generation step runs, and why it is there.
@@ -89,6 +92,10 @@ export type CrucibleVenueErrorCode =
   | 'no_reachable_server'
   /** A later step was named a server its run did not go to. See {@link venueForRunStep}. */
   | 'run_venue_disagrees'
+  /** No enabled server can render the voice right now (ruling 5) — see `venue-decision.ts`. */
+  | 'voice_not_available_now'
+  /** No enabled server has the voice at all — see `venue-decision.ts`. */
+  | 'voice_on_no_server'
   /**
    * An OLD queue row assigned to the deleted local narrator
    * (`RETIRED_LOCAL_NARRATOR_VENUE`). Refused by name, never re-decided — see
@@ -123,6 +130,8 @@ export interface VenueHost {
   enabled(): RankedServerRow[];
   /** One unauthenticated reachability check. */
   ping(name: string): Promise<CruciblePingResult>;
+  /** Every registered server's answer about one voice (`voice-venues.ts`). */
+  voiceVenues?(voice: string, identity: VoiceIdentity | undefined): Promise<VoiceVenueEntry[]>;
 }
 
 /**
@@ -134,7 +143,7 @@ export interface VenueHost {
  * venue decision that read it was reaching into a setting that is not about it.
  */
 export function processVenueHost(): VenueHost {
-  return { enabled: rankedServers, ping: pingServer };
+  return { enabled: rankedServers, ping: pingServer, voiceVenues: readVoiceVenues };
 }
 
 /**
@@ -165,9 +174,15 @@ const RENDER_WORDS: VenueWords = {
 export async function decideWhereGenerationRuns(
   settings: { crucible?: { server: string } } | undefined,
   host: VenueHost,
+  /**
+   * THE VOICE THIS RENDER SPEAKS (BF-16): an unnamed venue is chosen only among the servers that
+   * have it. A named server is the caller's instruction and is not filtered — the render door
+   * checks that server's row against the job (`assertVoiceRowFitsJob`) and refuses by name.
+   */
+  needVoice?: VenueVoice,
 ): Promise<GenerationVenue> {
   try {
-    const decided = await decideVenueAmongEnabled(settings?.crucible?.server, host, RENDER_WORDS);
+    const decided = await decideVenueAmongEnabled(settings?.crucible?.server, host, RENDER_WORDS, needVoice);
     return { where: 'crucible', ...decided };
   } catch (err) {
     // routing's `no_enabled_server` passes through in its own words; only the

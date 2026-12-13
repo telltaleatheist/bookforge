@@ -255,23 +255,17 @@ check('DEFAULT_PIPELINE_DEFAULTS names a runnable engine', () => {
     `the shipped default engine is "${m[1]}", which is retired and cannot render`);
 });
 
-check('and a voice that BELONGS to that engine', () => {
-  // The pair, not just the engine. `leah` is an Orpheus fine-tune; carrying it
-  // onto a Higgs default would ship exactly the unrenderable engine/voice pair
-  // the stored-settings migration exists to clean up — and the modal refuses it
-  // by name rather than substituting, so the dialog would open blocked.
+check('and NO default voice: a voice is a Crucible id the servers report (BF-16)', () => {
+  // BookForge keeps no voice catalog, so there is no id it could ship as a default
+  // that every server is known to list. An empty default is "pick a voice", which
+  // the dialog says by name; a stale id (the old `default`) would be refused on
+  // first use instead.
   const block = SETTINGS.slice(
     SETTINGS.indexOf('export const DEFAULT_PIPELINE_DEFAULTS'),
     SETTINGS.indexOf('export const DEFAULT_PIPELINE_DEFAULTS') + 4000);
-  const engine = /^\s*ttsEngine:\s*'([a-z0-9-]+)'/m.exec(block)[1];
   const voice = /^\s*ttsVoice:\s*'([^']*)'/m.exec(block);
   assert.ok(voice, 'DEFAULT_PIPELINE_DEFAULTS states no ttsVoice');
-  assert.strictEqual(engine, 'higgs',
-    'this check knows how to read the Higgs roster only — teach it the new engine');
-  const catalog = JSON.parse(read('electron', 'data', 'higgs-models.json'));
-  const ids = catalog.models.map((m) => m.id);
-  assert.ok(ids.includes(voice[1]),
-    `the shipped default voice "${voice[1]}" is not in the Higgs catalog (${ids.join(', ')})`);
+  assert.strictEqual(voice[1], '', `the shipped default voice is "${voice[1]}"; there is no catalog to name one from`);
 });
 
 check('no shipped PRESET selects an engine at all', () => {

@@ -90,7 +90,9 @@ import {
 } from './stream-stall';
 import { reconcileStreamEnding, type CrucibleStreamEnding } from './in-flight-sweep';
 import { renderSessionDirOf } from '../narrator-paths';
-import { listHiggsModels, voiceEngineOf } from '../higgs-models';
+import {
+  describeVoiceIdentity, narratedEngineOf, sameVoiceIdentity, voiceIdentityOf, type VoiceIdentity,
+} from '../../shared/crucible/voice-identity';
 import {
   CrucibleRenderNotDone, downloadRenderArtifacts, type RenderArtifactsOutcome,
 } from './render-artifacts';
@@ -124,52 +126,16 @@ const CLIENT_NAME = CRUCIBLE_CLIENT_NAME;
 export const CRUCIBLE_RENDER_TAKE = 0;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Voice identity: the app's catalog id → Crucible's voice id
+// Voice identity: a job's voice IS a Crucible voice id (BF-16)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * THE MAP, WRITTEN DOWN, BECAUSE THE TWO CATALOGS ARE TWO CATALOGS.
- *
- * BookForge names its voices in `electron/data/higgs-models.json`
- * (`deathstalker`, `mistborn`, `owen-audiobook`, `thirdreich`, `sigma`,
- * `default`, and four `zeroshot-*`). Crucible names its own in
- * `crucible/voices/*.toml` (`deathstalker`, `mistborn`, `owen-audiobook`,
- * `owen-youtube`, `sigma`, `thirdreich`, `zeroshot`, `higgs-default`). Five ids coincide and two do not, and a coincidence is not
- * an identity: a server is entitled to rename a voice, and the day it does, a
- * `voiceId` passed straight through would render the wrong speaker rather than
- * refuse.
- *
- * So the correspondence is DECLARED here rather than assumed, and a voice with
- * no entry is refused by name. That is the same discipline
- * `electron/higgs-models.ts` applies to a voice it cannot resolve: "a whole book
- * in the base model's speaker is the failure this catalog exists to prevent".
- *
- * R1 note (crucible `docs/ARCHITECTURE.md`): this table is a SECOND copy of a
- * fact whose owner is the pair of catalogs, so it is CHECKED rather than
- * trusted — `assertCrucibleVoiceAvailable` reads `GET /v1/voices` and refuses
- * an id the server does not advertise, naming what it does. The table decides
- * WHICH id to ask for; the server decides whether it exists.
+/*
+ * THE MAP THAT LIVED HERE IS GONE. `CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE` translated BookForge's catalog
+ * ids into Crucible's, and the catalog is gone with it (BF-16, Owen 2026-12-11: *"crucible … just
+ * report the voices that are available and bookforge … just list those voices"*). A job names a
+ * Crucible id and its identity (`shared/crucible/voice-identity.ts`), and the server's own row is
+ * checked against both before a chunk is sent (`assertVoiceRowFitsJob`).
  */
-export const CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE: Readonly<Record<string, string>> = {
-  // The five merged Higgs v3 fine-tunes, same word both sides.
-  deathstalker: 'deathstalker',
-  mistborn: 'mistborn',
-  // `owen` until 2026-11-11. Crucible retired that voice on 2026-10-25 for
-  // `owen-audiobook` and `owen-youtube`; the stale row hid both from the picker.
-  'owen-audiobook': 'owen-audiobook',
-  sigma: 'sigma',
-  thirdreich: 'thirdreich',
-  // The base model with no reference. BookForge calls it `default` because it is
-  // the catalog's default row; Crucible calls it `higgs-default` because on a
-  // server "default" would have to mean something about the server.
-  default: 'higgs-default',
-  // Fish Audio Drama 3. The released Deathstalker fine-tune, same word both sides.
-  // Which checkpoint serves it is Crucible's: 2100 (Owen's pick, 2026-12-08), then
-  // 2700 of the 10 h voice (Owen's ruling, 2026-12-09; PC on Crucible 3.11.53).
-  'deathstalker-drama3': 'deathstalker-drama3',
-  // Owen's audiobook voice on Drama 3, PC only (2026-12-11). A stopgap entry: BF-16 lists Crucible's voices directly.
-  'owen-audiobook-drama3': 'owen-audiobook-drama3',
-};
 
 /**
  * A Drama 3 book render, submitted with each chunk's chapter (CRU-62).
@@ -315,33 +281,15 @@ export class CrucibleRenderRefused extends Error {
 }
 
 /**
- * Which Crucible voice renders this job's voice, or a refusal that says why
- * none does.
+ * The Crucible voice a job renders — its own id, checked for the two things a name alone can be
+ * wrong about. Since BF-16 there is no translation: the id IS Crucible's.
  *
- * Three refusals, each for a different reason and each fixable by a different
- * action:
+ *  - `crucible_engine_unsupported` — the job's engine is not one a Crucible narrates for BookForge.
+ *  - `crucible_voice_not_named` — no voice. There is no default voice.
+ *  - `crucible_voice_is_an_override` — a `<voice>+<checkpoint>` id from a retired local override.
  *
- *  - `crucible_engine_unsupported` — the job is an Orpheus render. Every
- *    voice in `crucible/voices/` declares `narrator_engine = "higgs-v3"`;
- *    the Orpheus arm exists in narrator and has no manifest on a Crucible,
- *    and Orpheus is deprecated (Owen, 2026-09-14) rather than coming.
- *  - `crucible_voice_is_an_override` — the job renders an UNCERTIFIED local
- *    checkpoint (`higgsModelForRender` derives the id `<base>+<slug>` from
- *    `settings.higgsOverride`). Those weights are a directory on this machine;
- *    a Crucible pulls a published artifact at a pinned revision and has no way
- *    to be handed one. Publish it and add a manifest.
- *  - `crucible_voice_unmapped` — anything else, including the four
- *    `zeroshot-*` rows. **RULING OWED:** Crucible's `zeroshot` voice is
- *    `clips = "from-request"`, meaning a job naming it must carry the reference
- *    wav in `inputs` — and `CrucibleClient.render()` sends `inputs: {}` and the
- *    render door refuses a zero-shot voice outright (`voice_kind_unsupported`,
- *    `crucible/jobs/tts/render.py:289`), so there is no door to put a clip
- *    through today. Mapping `zeroshot-deathstalker` onto `zeroshot` would
- *    therefore be a refusal one round trip later with a worse message, and
- *    mapping it onto `deathstalker` would silently render the FINE-TUNE where a
- *    zero-shot clone was asked for — two different speakers. Refused here until
- *    Owen rules on which he wants (upload the clip, or say zero-shot is
- *    local-only).
+ * Whether the server has that id, and whether its row is the voice and engine the job asked for, is
+ * the server's row's answer: `assertVoiceRowFitsJob`.
  */
 export function crucibleVoiceFor(ttsEngine: string | undefined, voiceId: string | undefined): string {
   const engine = (ttsEngine ?? '').trim().toLowerCase();
@@ -357,46 +305,58 @@ export function crucibleVoiceFor(ttsEngine: string | undefined, voiceId: string 
   if (id === '') {
     throw new CrucibleRenderRefused(
       'crucible_voice_not_named',
-      'a Crucible render needs the voice the job selected (settings.fineTuned, resolved through '
-      + 'higgsModelForJob). There is no default voice — a book rendered in a voice nobody chose '
-      + 'is a book nobody asked for.',
+      'a Crucible render needs the voice the job selected (settings.fineTuned, a Crucible voice id). '
+      + 'There is no default voice — a book rendered in a voice nobody chose is a book nobody asked for.',
     );
   }
   if (id.includes('+')) {
     throw new CrucibleRenderRefused(
       'crucible_voice_is_an_override',
-      `"${id}" is a render override — higgsModelForRender derives "<voice>+<checkpoint>" when a run `
-      + 'points at a checkpoint directory under test. Those weights live on this machine; a Crucible '
-      + 'serves published artifacts at a pinned revision and has no way to be handed a local '
-      + 'directory. Render the override locally, or publish the merge and give it a manifest.',
+      `"${id}" is a render override — "<voice>+<checkpoint>" named weights on this machine, and a `
+      + 'Crucible serves published voices only. Pick a voice a Crucible lists.',
     );
   }
-  /*
-   * THE VOICE'S ENGINE AND THE JOB'S MUST AGREE. Since 2026-12-08 the catalog
-   * holds two engines' voices, and a job is one engine's run: its session
-   * records that engine, prep packs and assembly fades by it. A Higgs job naming
-   * a Drama 3 voice (or the reverse) is a misconfigured job, refused by name.
-   */
-  const row = listHiggsModels().find((m) => m.id === id);
-  if (row !== undefined && voiceEngineOf(row) !== engine) {
+  return id;
+}
+
+/**
+ * THE SERVER'S ROW IS THE VOICE THE JOB ASKED FOR — on the engine the job narrates with, and, when
+ * the job recorded one, with the same identity (Owen's ruling 3: the adapter, or the revision).
+ *
+ * Asked at every door that reads the row before it sends work (prep's band, the render, a retake,
+ * the ladder). The venue filter already keeps a job off a server whose row differs; this is the last
+ * check, for a server a caller NAMED, and it refuses by name rather than rendering a different voice
+ * under the same id.
+ */
+export function assertVoiceRowFitsJob(
+  row: { readonly narratorEngine: string | null; readonly adapter: string | null; readonly revision: string | null },
+  server: string,
+  voice: string,
+  job: { readonly engine: string; readonly identity?: VoiceIdentity },
+): void {
+  const rowEngine = narratedEngineOf(row.narratorEngine);
+  if (rowEngine === null) {
+    throw new CrucibleRenderRefused(
+      'crucible_voice_engine_unsupported',
+      `crucible "${server}" lists voice "${voice}" on engine ${JSON.stringify(row.narratorEngine)}, which `
+      + 'BookForge does not narrate with (Higgs v3, Drama 3). Pick another voice.',
+    );
+  }
+  if (rowEngine !== job.engine) {
     throw new CrucibleRenderRefused(
       'crucible_voice_engine_mismatch',
-      `BookForge voice "${id}" renders on ${voiceEngineOf(row)}, but this job's engine is ${engine}. `
+      `crucible "${server}" serves voice "${voice}" on ${rowEngine}, but this job narrates with ${job.engine}. `
       + 'Pick the voice under its own engine in the narration dialog.',
     );
   }
-  const mapped = CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE[id];
-  if (mapped === undefined) {
-    const known = Object.keys(CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE).join(', ');
+  if (job.identity !== undefined && !sameVoiceIdentity(job.identity, voiceIdentityOf(row))) {
     throw new CrucibleRenderRefused(
-      'crucible_voice_unmapped',
-      `BookForge voice "${id}" has no Crucible voice. Mapped: ${known}. A zero-shot voice `
-      + '(zeroshot-*) is deliberately not mapped: Crucible\'s `zeroshot` voice takes its reference '
-      + 'clip from the job\'s inputs, the render door has no channel for one, and mapping it onto '
-      + 'the same-named fine-tune would render a DIFFERENT SPEAKER. Render it locally.',
+      'crucible_voice_differs',
+      `crucible "${server}" has a different voice under the id "${voice}" (${describeVoiceIdentity(voiceIdentityOf(row))}) `
+      + `than the one this job was queued with (${describeVoiceIdentity(job.identity)}). Two servers named one id `
+      + 'for two voices; render on a server that has the voice the book was started in, or pick the voice again.',
     );
   }
-  return mapped;
 }
 
 /**
@@ -484,8 +444,8 @@ export async function assertCrucibleVoiceAvailable(
     throw new CrucibleRenderRefused(
       'crucible_unknown_voice',
       `crucible "${server}" has no voice "${voice}" `
-      + `(${rows.length === 0 ? 'it advertises none' : `known: ${known}`}). BookForge's catalog and `
-      + 'the server\'s are two catalogs; see CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE.',
+      + `(${rows.length === 0 ? 'it advertises none' : `known: ${known}`}). A job's voice is a Crucible `
+      + 'voice id, and this server does not list it.',
     );
   }
   assertVoiceRowLoadable(row, server, voice);
@@ -719,6 +679,11 @@ export interface RunCrucibleRenderOptions {
   readonly renderId: string;
   /** The Crucible voice id, from {@link crucibleVoiceFor}. */
   readonly voice: string;
+  /**
+   * The engine the job narrates with and the voice identity it was queued with (BF-16). The server's
+   * row is checked against both before a chunk is sent (`assertVoiceRowFitsJob`).
+   */
+  readonly jobVoice: { readonly engine: string; readonly identity?: VoiceIdentity };
   /** The manifest's language tag for this text, e.g. `en`. Never guessed. */
   readonly language: string;
   /**
@@ -901,6 +866,7 @@ export async function runCrucibleRender(
     // silently rendered past the cap the engine advertised is not what is asked
     // for here.
     const { row, band } = await crucibleVoiceBand(client, server, voice);
+    assertVoiceRowFitsJob(row, server, voice, options.jobVoice);
     assertVoiceRowLoadable(row, server, voice);
     log(describeVenueBand(band));
     refuseChunksOverVenueCap(band, options.chunks);

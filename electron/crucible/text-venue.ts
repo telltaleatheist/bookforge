@@ -430,7 +430,9 @@ export async function decideWhereTextActRuns(
   } catch (err) {
     // routing's `no_enabled_server` passes through in its own words; only the
     // decision's own two refusals are re-dressed.
-    if (err instanceof VenueDecisionRefusal) {
+    // (A text act names no voice, so the decision's two voice refusals cannot arise here.)
+    if (err instanceof VenueDecisionRefusal
+      && (err.code === 'crucible_server_not_named' || err.code === 'no_reachable_server')) {
       throw new CrucibleTextActError(err.code, err.message);
     }
     throw err;

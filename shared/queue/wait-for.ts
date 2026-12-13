@@ -42,6 +42,8 @@
  * as deliberate").
  */
 
+import { describeVoiceAtServer, type VoiceAtServer } from '../crucible/voice-identity';
+
 /** The row's answer when it does not mind which machine, and would rather start. */
 export const WAIT_FOR_ANY = 'any';
 
@@ -225,6 +227,20 @@ export interface WaitForFacts {
    * another might come free first.
    */
   readonly queuesOnServer?: boolean;
+  /**
+   * THE VOICE THIS STEP RENDERS, as a sentence names it — `voice "mistborn-drama3" (adapter …)` — or
+   * absent for a step that renders no voice (BF-16). Present, it switches the voice filter on: Owen,
+   * 2026-12-13, *"the queue shouldnt allow the user to start the job on the crucible slot in the queue
+   * that doesnt have what it needs to run."*
+   */
+  readonly needVoice?: string;
+  /**
+   * WHAT ONE SERVER'S LIVE ROWS SAY ABOUT {@link needVoice} (`voiceAtServer`,
+   * `shared/crucible/voice-identity.ts`), or `unknown` while its voices have not been read (or could
+   * not be). Only `serves` makes a server a candidate. The engine reads it from its own cache of
+   * `GET /v1/voices`; a keeper scripts it.
+   */
+  readonly voiceAt?: (server: string) => VoiceAtServer | { readonly kind: 'unknown' };
 }
 
 export type WaitForVerdict =
@@ -233,7 +249,12 @@ export type WaitForVerdict =
   /** Nobody has asked this server yet. Ask, then decide again. */
   | { readonly kind: 'ask'; readonly server: string; readonly sentence: string }
   /** Not now, and here is exactly why, naming the machine. */
-  | { readonly kind: 'hold'; readonly sentence: string };
+  | { readonly kind: 'hold'; readonly sentence: string }
+  /**
+   * Never, as the row stands: every enabled server answered and not one has the voice the step
+   * renders (BF-16, ruling 5). A misconfiguration, so the step FAILS with the sentence.
+   */
+  | { readonly kind: 'refuse'; readonly sentence: string };
 
 const SETTINGS_ROW = 'Settings → Crucible Servers';
 
@@ -478,6 +499,45 @@ function asking(server: string): string {
 }
 
 /**
+ * THE VOICE FILTER'S ANSWER over the enabled servers (BF-16, Owen's ruling 5): who serves the voice,
+ * and — when nobody does — whether to wait (one has it, or an answer is missing) or refuse (every
+ * enabled server answered and none has it).
+ */
+function voiceSurvey(facts: WaitForFacts, enabled: readonly WaitForServer[]): {
+  readonly serving: readonly string[];
+  readonly unknown: readonly string[];
+  readonly words: readonly string[];
+  readonly nowhere: boolean;
+} {
+  const at = facts.voiceAt;
+  if (facts.needVoice === undefined || at === undefined) {
+    return { serving: enabled.map((r) => r.name), unknown: [], words: [], nowhere: false };
+  }
+  const serving: string[] = [];
+  const unknown: string[] = [];
+  const words: string[] = [];
+  let holder = false;
+  for (const row of enabled) {
+    const said = at(row.name);
+    if (said.kind === 'unknown') { unknown.push(row.name); continue; }
+    if (said.kind === 'serves') { serving.push(row.name); continue; }
+    if (said.kind === 'unavailable') holder = true;
+    words.push(describeVoiceAtServer(row.name, said));
+  }
+  return { serving, unknown, words, nowhere: enabled.length > 0 && serving.length === 0 && unknown.length === 0 && !holder };
+}
+
+function voiceNowhere(needVoice: string, words: readonly string[]): string {
+  return `No enabled Crucible server has ${needVoice}: ${words.join('; ')}. Pick a voice again and queue `
+    + 'the book again — the voice is never replaced with another.';
+}
+
+function holdVoiceNotServed(needVoice: string, words: readonly string[], unknown: readonly string[]): string {
+  const asking = unknown.length > 0 ? [`asking ${andList(unknown)} which voices ${unknown.length === 1 ? 'it has' : 'they have'}`] : [];
+  return `Waiting for a server that can render ${needVoice}: ${[...words, ...asking].join('; ')}.`;
+}
+
+/**
  * WHERE THIS BOOK'S GPU WORK GOES, or why it is not going yet.
  *
  * THREE RUNGS, and the numbering is the contract's own (crucible
@@ -546,6 +606,17 @@ export function decideWaitFor(facts: WaitForFacts): WaitForVerdict {
   if (capable.length === 0) {
     return { kind: 'hold', sentence: holdAnyNoneServes(facts.needClass as string, enabled) };
   }
+  /*
+   * AND A SERVER WITHOUT THE STEP'S VOICE IS NOT A CANDIDATE (BF-16, ruling 5) — filtered like an
+   * incapable one, before the loop. With none left the row waits naming who has the voice, or fails
+   * by name when every enabled server answered and not one has it.
+   */
+  const voice = voiceSurvey(facts, capable);
+  if (voice.nowhere) return { kind: 'refuse', sentence: voiceNowhere(facts.needVoice as string, voice.words) };
+  const candidates = capable.filter((row) => voice.serving.includes(row.name));
+  if (candidates.length === 0) {
+    return { kind: 'hold', sentence: holdVoiceNotServed(facts.needVoice as string, voice.words, voice.unknown) };
+  }
 
   const tried: string[] = [];
   /*
@@ -567,7 +638,7 @@ export function decideWaitFor(facts: WaitForFacts): WaitForVerdict {
   let firstUnknown: string | null = null;
   /** Whether any candidate is answering and simply occupied, which is a different sentence from none answering. */
   let occupied = false;
-  for (const row of capable) {
+  for (const row of candidates) {
     // §2.4: "a book set to `any` takes the first server whose GPU slot is free,
     // in rank order". Ours is the slot we can be certain about, so it is asked
     // before the network is.
@@ -617,6 +688,28 @@ function forOneServer(
    */
   if (facts.needClass !== undefined && !facts.canServe(server)) {
     return { kind: 'hold', sentence: holdIncapable(server, facts.needClass, facts, source) };
+  }
+  /*
+   * IT DOES NOT HAVE THE STEP'S VOICE (BF-16, ruling 5) — held before the card is asked about, like an
+   * incapable server, naming who does have it. A named server is an instruction, so the book is not
+   * sent elsewhere; it fails by name only when no enabled server has the voice at all.
+   */
+  if (facts.needVoice !== undefined && facts.voiceAt !== undefined) {
+    const said = facts.voiceAt(server);
+    if (said.kind === 'unknown') {
+      return { kind: 'hold', sentence: `Checking whether ${server} has ${facts.needVoice}…` };
+    }
+    if (said.kind !== 'serves') {
+      const survey = voiceSurvey(facts, facts.ranked.filter((r) => r.enabled));
+      if (survey.nowhere) return { kind: 'refuse', sentence: voiceNowhere(facts.needVoice, survey.words) };
+      const others = survey.serving.filter((name) => name !== server);
+      const tail = others.length === 0 ? ' No other enabled server can render it right now either' : ` ${andList(others)} can`;
+      return {
+        kind: 'hold',
+        sentence: `Waiting for ${server}: it cannot render ${facts.needVoice} (${describeVoiceAtServer(server, said)}). `
+          + `A named server is an instruction, so this book is not sent anywhere else —${tail}${wayOut(source)}`,
+      };
+    }
   }
   /*
    * OUR OWN SLOT IS NOT ASKED ABOUT HERE, deliberately.

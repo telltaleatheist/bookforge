@@ -39,7 +39,6 @@ import {
   EngineState,
   LoadVoiceOptions,
 } from './streaming-contract';
-import { listRenderableHiggsModels } from './higgs-models';
 import { IDLE_CHOICES, getIdleMinutes, setIdleMinutes } from './stream-idle';
 import { CrucibleStreamingEngine, venueRoutedStreamingEngine } from './crucible/stream';
 import { CRUCIBLE_CLIENT_NAME, crucibleClientFor } from './crucible/servers';
@@ -529,12 +528,9 @@ export interface EngineInfo {
  * `docs/ARCHITECTURE.md` R1) and would refuse a perfectly good Mac render
  * because THIS machine has no WSL.
  *
- * What is still ours to answer is THE VOICE. Higgs has no built-in voices the
- * way Orpheus had prompt tokens — every voice is a catalog entry whose artifact
- * is installed or is not, and a voice whose artifact is missing would serve the
- * model's own default speaker: measured at 12% of the narrator's ECAPA ceiling,
- * a DIFFERENT person rather than a bad clone. So "no voice installed" is "not
- * available", and it is a fact about this machine's catalog.
+ * THE VOICE IS NOT OURS TO ANSWER EITHER, since BF-16: BookForge keeps no voice catalog, and which
+ * Higgs voices exist is the bound server's `GET /v1/voices` — asked when a session starts
+ * (`CrucibleStreamingEngine.startSession`), which refuses by name when it reports none.
  *
  * WHAT IS *NOT* A REASON TO REFUSE: the absence of sub-sentence streaming.
  * Higgs's codec has no sound windowed decode (its delay pattern leaves a
@@ -544,21 +540,6 @@ export interface EngineInfo {
  * engine outright over it.
  */
 function higgsAvailability(): EngineInfo {
-  const unavailable = (reason: string): EngineInfo =>
-    ({ id: 'higgs', name: 'Higgs', available: false, reason });
-
-  let voices: string[];
-  try {
-    voices = listRenderableHiggsModels(app.getPath('userData')).map((m) => m.id);
-  } catch (err) {
-    return unavailable(err instanceof Error ? err.message : 'Higgs voice catalog unreadable');
-  }
-  if (voices.length === 0) {
-    return unavailable(
-      'No Higgs voice is installed. Install one in Settings \u2192 Higgs \u2014 a voice whose '
-      + 'artifact is missing would render in the model\'s own speaker, not the one chosen.',
-    );
-  }
   return { id: 'higgs', name: 'Higgs', available: true };
 }
 

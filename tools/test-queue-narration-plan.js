@@ -611,6 +611,18 @@ function narrationRun(title, epubPath = '/a.epub') {
         return { where: 'crucible', server, because: 'the caller named it' };
       },
       roster: () => (parts.roster === undefined ? ROSTER : parts.roster()),
+      /*
+       * Every server's answer about the voice (BF-16), asked only when a server said it does not
+       * serve it. Default: every enabled server answered and lacks it; switched-off ones are off.
+       */
+      voiceVenues: async () => {
+        asked.push('voiceVenues');
+        if (parts.voiceVenues !== undefined) return parts.voiceVenues();
+        const roster = parts.roster === undefined ? ROSTER : parts.roster();
+        return roster.map((row) => (row.enabled
+          ? { server: row.name, state: 'answered', at: { kind: 'absent' } }
+          : { server: row.name, state: 'disabled' }));
+      },
     };
   }
 
@@ -705,6 +717,24 @@ function narrationRun(title, epubPath = '/a.epub') {
       + 'waiting for nothing');
     assert.strictEqual(runtime.busyLineOf(threw), undefined);
     assert.match(threw.message, /no voice "deathstalker"/);
+    assert.match(threw.message, /No enabled Crucible server has voice "deathstalker"/,
+      'the failure says no enabled server has it (ruling 5), not only that this one does not');
+  });
+
+  await check('THE BOUND SERVER LACKS THE VOICE BUT ANOTHER HAS IT → parked, naming who has it (BF-16)', async () => {
+    const { threw } = await askedFor(prepHost({
+      band: async () => {
+        throw refusal('crucible_unknown_voice', 'crucible "M1 Ultra" has no voice "deathstalker".');
+      },
+      roster: () => BOTH_ON,
+      voiceVenues: () => [
+        { server: 'M1 Ultra', state: 'answered', at: { kind: 'absent' } },
+        { server: '3090 Ti', state: 'answered', at: { kind: 'serves' } },
+      ],
+    }), NAMED('M1 Ultra'));
+    assert.ok(threw instanceof PrepBandUnavailable,
+      `a voice another machine has is a wait, never a failure; got: ${threw && threw.message}`);
+    assert.match(threw.busyLine, /3090 Ti has it/, 'the line names the server that has the voice');
   });
 
   await check('THE MACHINE THE ROW IS BOUND TO STOPS ANSWERING → parked',

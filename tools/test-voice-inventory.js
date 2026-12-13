@@ -2,20 +2,13 @@
 /**
  * test-voice-inventory.js — silence is not an answer.
  *
- * `electron/crucible/voice-inventory.ts` replaces a question BookForge had been
- * asking the wrong machine. `higgsVoiceUnavailableReason` is titled *"why this
- * voice cannot render on THIS MACHINE"*, and on Owen's PC this machine is an
- * orchestrator that renders nothing — so the picker greyed out voices the engine
- * could speak and offered voices it could not.
- *
- * The half that MUST NOT REGRESS SILENTLY is the routing one. Owen's rule
- * (2026-09-15) is that a voice only one server serves LOCKS the venue to that
- * server. So if an unreachable Mac counted as "the Mac does not have this
- * voice", a voice BOTH machines serve would present as 3090-only the moment the
- * Mac slept — and the lock would pin a book to the PC with nobody choosing it.
- * A wrong answer here reroutes work while every screen looks healthy, which is
- * the exact failure shape (`docs/PENDING-QUEUE-AND-GPU-DIAL.md`) this project
- * lost a day to.
+ * `electron/crucible/voice-inventory.ts` asks every enabled Crucible server what it can speak. Since
+ * BF-16 its rows ARE the narration voice list (BookForge keeps no catalog), and its grouping into
+ * sections lives in `voice-picker.ts` (`tools/test-voice-picker-sections.js`). What this keeper
+ * holds is the inventory's own rule: a server that did not answer is NOT a server without the voice.
+ * If an unreachable Mac counted as "the Mac does not have this voice", a voice both machines serve
+ * would present as one-server-only the moment the Mac slept, and a book would be pinned to the PC
+ * with nobody choosing it.
  *
  * Every server here is SCRIPTED — no tailnet, no tokens, no Crucible. That is
  * possible because `readVoiceInventory` takes its server set and its client
@@ -57,9 +50,10 @@ function check(name, fn) {
  */
 function voice(id, {
   display = id, loadable = true, reason = null, needsReference = false,
-  narratorEngine = 'higgs-v3',
+  narratorEngine = 'higgs-v3', installed = true, backendSupported = true,
+  adapter = null, revision = 'rev1', baseRevision = null,
 } = {}) {
-  return { id, display, loadable, reason, needsReference, narratorEngine };
+  return { id, display, loadable, reason, needsReference, narratorEngine, installed, backendSupported, adapter, revision, baseRevision };
 }
 
 /**
@@ -93,10 +87,10 @@ check('an unreachable server is NOT read as a server without the voice', async (
     '3090 Ti': [voice('deathstalker')],
     'M1 Ultra': unreachable('connect ECONNREFUSED 192.0.2.79:7100'),
   });
-  const placed = inv.placeVoices(inventory);
-  const ds = placed.find((p) => p.id === 'deathstalker');
-  assert.deepStrictEqual(ds.servedBy, ['3090 Ti'],
-    'only answering servers are in the set — that part is right');
+  const pc = inventory.servers.find((s) => s.server === '3090 Ti');
+  assert.strictEqual(pc.state, 'answered');
+  assert.deepStrictEqual(pc.voices.map((v) => v.id), ['deathstalker'],
+    'only the answering server has rows — that part is right');
   assert.strictEqual(inventory.complete, false,
     'and THIS is what stops the caller reading that one-server set as a lock');
   const mac = inventory.servers.find((s) => s.server === 'M1 Ultra');
@@ -166,33 +160,6 @@ check('a NON-Crucible exception is rethrown, not filed as the server being down'
   );
 });
 
-check('a section only LOCKS when another server could have taken the work', async () => {
-  const one = await scripted({ '3090 Ti': [voice('deathstalker')] });
-  const [solo] = inv.sectionVoices(one, inv.placeVoices(one));
-  assert.strictEqual(solo.locks, false,
-    'a one-server setup constrains nothing — a lock warning there warns about no alternative');
-
-  const two = await scripted({ '3090 Ti': [voice('deathstalker')], 'M1 Ultra': [voice('mistborn')] });
-  const sections = inv.sectionVoices(two, inv.placeVoices(two));
-  assert.ok(sections.every((s) => s.locks), 'with two machines, each single-server voice pins the venue');
-});
-
-check('"Every server" counts the ones that ANSWERED, never the registered ones', async () => {
-  const partial = await scripted({
-    '3090 Ti': [voice('deathstalker')],
-    'M1 Ultra': [voice('deathstalker')],
-    droplet: unreachable('timeout'),
-  });
-  const [shared] = inv.sectionVoices(partial, inv.placeVoices(partial));
-  assert.deepStrictEqual(shared.servers, ['3090 Ti', 'M1 Ultra']);
-  assert.strictEqual(shared.label, 'Every server',
-    'true of the machines that spoke');
-  assert.strictEqual(partial.complete, false,
-    'and the caller is told the claim is about a partial set — the label alone would mislead');
-});
-
-// ── Three states, because they send a person three places ───────────────────
-
 check('a disabled server is reported but never asked', async () => {
   let asked = 0;
   const ranked = [{ name: '3090 Ti', enabled: true }, { name: 'M1 Ultra', enabled: false }];
@@ -205,152 +172,27 @@ check('a disabled server is reported but never asked', async () => {
   assert.strictEqual(inventory.complete, false, 'its voices are still unknown');
 });
 
-check('"has it but cannot load it" is kept apart from "has never heard of it"', async () => {
-  const inventory = await scripted({
-    '3090 Ti': [voice('deathstalker')],
-    'M1 Ultra': [voice('deathstalker', { loadable: false, reason: 'weights not pulled' })],
-  });
-  const ds = inv.placeVoices(inventory).find((p) => p.id === 'deathstalker');
-  assert.deepStrictEqual(ds.servedBy, ['3090 Ti']);
-  assert.deepStrictEqual(ds.blocked, [{ server: 'M1 Ultra', reason: 'weights not pulled' }],
-    'a download the operator can do in a minute must not read as a catalog difference');
-});
-
-// A voice row's `reason` is nullable in the SDK. This used to throw away the
-// whole voice list; now the one quiet row is blocked, and says it gave no reason.
-check('not loadable and no reason is BLOCKED and says so — the rest of the list survives', async () => {
-  const inventory = await scripted({
-    '3090 Ti': [voice('deathstalker', { loadable: false, reason: null }), voice('mistborn')],
-  });
-  const placed = inv.placeVoices(inventory);
-  const ds = placed.find((v) => v.id === 'deathstalker');
-  assert.ok(ds, 'the quiet row was dropped instead of shown blocked');
-  assert.deepStrictEqual(ds.servedBy, []);
-  assert.strictEqual(ds.blocked.length, 1);
-  assert.match(ds.blocked[0].reason, /did not say why/,
-    'a blocked voice with no reason must say the server gave none, never read as an explanation');
-  assert.ok(placed.some((v) => v.id === 'mistborn' && v.servedBy.includes('3090 Ti')),
-    'one quiet row must not cost the other voices');
-});
-
-// ── The grouping Owen described ─────────────────────────────────────────────
-
-check('voices group by the SET of machines that can render them', async () => {
-  const inventory = await scripted({
-    '3090 Ti': [voice('deathstalker'), voice('mistborn'), voice('owen')],
-    'M1 Ultra': [voice('deathstalker'), voice('mistborn')],
-  });
-  const sections = inv.sectionVoices(inventory, inv.placeVoices(inventory));
-  assert.strictEqual(sections.length, 2);
-  assert.strictEqual(sections[0].label, 'Every server', 'widest set first — it costs no freedom');
-  assert.deepStrictEqual(sections[0].voices.map((v) => v.id), ['deathstalker', 'mistborn']);
-  assert.strictEqual(sections[0].locks, false);
-  assert.strictEqual(sections[1].label, '3090 Ti');
-  assert.deepStrictEqual(sections[1].voices.map((v) => v.id), ['owen']);
-  assert.strictEqual(sections[1].locks, true, 'choosing it pins the venue');
-});
-
-check('a voice no machine can speak is not offered at all', async () => {
-  const inventory = await scripted({ '3090 Ti': [], 'M1 Ultra': [] });
-  assert.deepStrictEqual(inv.placeVoices(inventory), [],
-    'a local catalog entry no engine has is a staging job, not an option');
-  assert.strictEqual(inventory.complete, true, 'both machines answered; they answered "none"');
-});
-
 check('every server answering makes the inventory complete', async () => {
   const inventory = await scripted(BOTH);
   assert.strictEqual(inventory.complete, true);
-  assert.ok(inv.sectionVoices(inventory, inv.placeVoices(inventory)).every((s) => !s.locks),
-    'nothing is pinned when both machines serve everything');
 });
 
-// ── Zero-shot: the one case where this machine's disk IS the authority ───────
-//
-// Owen, 2026-09-15: "zero shot works effectively identically to fine tuned
-// models. it sends it through the base and appends the reference clip that's
-// already present on the crucible server." The first half is exact. The second
-// is the design Crucible supports and nobody has finished: `voices/zeroshot.toml`
-// is `clips = "from-request"` because the four wavs "are not published
-// anywhere", so `crucibleVoiceLoadFor` does fs.readFileSync on THIS box and
-// uploads them. Hence one server-side id standing in for four, and a local check
-// that is correct rather than a leftover.
-
-const CARRIED = [
-  { id: 'zeroshot-deathstalker', display: 'Deathstalker (Zero-shot)', clipPresent: true, reason: null },
-];
-
-check('a carried voice is served by every machine that will TAKE a clip', async () => {
+check('each row carries what the picker and the venue filter read — verbatim, nothing derived', async () => {
   const inventory = await scripted({
-    '3090 Ti': [voice('zeroshot', { needsReference: true })],
-    'M1 Ultra': [voice('zeroshot', { needsReference: true })],
+    'M1 Ultra': [voice('mistborn-drama3', {
+      narratorEngine: 'drama3', adapter: '071b5888f574', revision: 'r9', baseRevision: '060acc8e5d',
+      installed: false, loadable: false, reason: 'weights not pulled', display: 'Mistborn (Drama 3)',
+    })],
   });
-  const [ds] = inv.placeCarriedVoices(inventory, CARRIED);
-  assert.deepStrictEqual(ds.servedBy, ['3090 Ti', 'M1 Ultra'],
-    'the clip travels with the job, so any server that wants one can render it');
-  assert.deepStrictEqual(ds.blocked, []);
-});
-
-check('no clip on this disk blocks it EVERYWHERE, blaming no machine', async () => {
-  const inventory = await scripted({
-    '3090 Ti': [voice('zeroshot', { needsReference: true })],
-    'M1 Ultra': [voice('zeroshot', { needsReference: true })],
-  });
-  const absent = [{ ...CARRIED[0], clipPresent: false, reason: 'no clip at <userData>/runtime/higgs-models/refs/ds.wav' }];
-  const [ds] = inv.placeCarriedVoices(inventory, absent);
-  assert.deepStrictEqual(ds.servedBy, [],
-    'and an empty set can never be mistaken for a lock');
-  assert.deepStrictEqual(ds.blocked.map((b) => b.server), ['3090 Ti', 'M1 Ultra'],
-    "the missing thing is this app's, not any server's — so every server says the same");
-});
-
-check('a server that holds its OWN clips stops being a taker', async () => {
-  // Owen's design, arrived: the manifest publishes a clip list, `needsReference`
-  // goes false, and uploading bytes would be refused as `reference_not_allowed`.
-  // Then these become real server-side voices and `placeVoices` picks them up.
-  const inventory = await scripted({ '3090 Ti': [voice('zeroshot', { needsReference: false })] });
-  const [ds] = inv.placeCarriedVoices(inventory, CARRIED);
-  assert.deepStrictEqual(ds.servedBy, [], 'no upload is offered to a server that would refuse it');
-});
-
-check('a missing clip with no reason is refused rather than shown blank', async () => {
-  const inventory = await scripted({ '3090 Ti': [voice('zeroshot', { needsReference: true })] });
-  const bad = [{ ...CARRIED[0], clipPresent: false, reason: null }];
-  assert.throws(() => inv.placeCarriedVoices(inventory, bad), /no reason was given/);
-});
-
-// ── Which ENGINES the machines run ──────────────────────────────────────────
-//
-// Same rule as the voices, one level up: the narration modal's Engine strip was
-// built from whether the engine's component was installed on the box DRAWING
-// the dialog, while the render happens on a Crucible server. `narratorEngine`
-// on the row is the servers' own answer.
-
-check('an engine is served when an answering machine names it', async () => {
-  const inventory = await scripted({
-    '3090 Ti': [voice('deathstalker')],
-    'M1 Ultra': [voice('mistborn')],
-  });
-  assert.deepStrictEqual(inv.narratorEnginesServed(inventory), ['higgs-v3']);
-});
-
-check('a voice whose WEIGHTS are missing still proves the engine runs there', async () => {
-  // The refusal is about the artifact, not the arm. Demanding `loadable` would
-  // empty the engine strip on a fresh server that has the env and no downloads.
-  const inventory = await scripted({
-    '3090 Ti': [voice('deathstalker', { loadable: false, reason: 'weights not pulled' })],
-  });
-  assert.deepStrictEqual(inv.narratorEnginesServed(inventory), ['higgs-v3']);
-});
-
-check('a machine that did not answer contributes no engine', async () => {
-  // "The Mac is asleep" must never read as "the Mac cannot run Higgs" — the
-  // same rule that keeps a sleeping server out of a voice's lock set.
-  const inventory = await scripted({
-    '3090 Ti': unreachable('connect ECONNREFUSED'),
-    'M1 Ultra': 'disabled',
-  });
-  assert.deepStrictEqual(inv.narratorEnginesServed(inventory), [],
-    'silence was read as an answer');
+  const row = inventory.servers[0].voices[0];
+  assert.deepStrictEqual(
+    { id: row.id, display: row.display, narratorEngine: row.narratorEngine, adapter: row.adapter,
+      revision: row.revision, installed: row.installed, loadable: row.loadable,
+      backendSupported: row.backendSupported, needsReference: row.needsReference, reason: row.reason },
+    { id: 'mistborn-drama3', display: 'Mistborn (Drama 3)', narratorEngine: 'drama3', adapter: '071b5888f574',
+      revision: 'r9', installed: false, loadable: false, backendSupported: true, needsReference: false,
+      reason: 'weights not pulled' });
+  assert.strictEqual('baseRevision' in row, false, 'baseRevision is ignored (ruling 3), so it is not carried');
 });
 
 Promise.all(pending).then(() => {

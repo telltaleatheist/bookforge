@@ -622,13 +622,12 @@ async function noLocalArmChecks() {
         await facade.endSession();
       });
 
-    await checkQuiet('before anything starts, the pickers see the CRUCIBLE catalog and nothing else',
+    await checkQuiet('before anything starts there is NO list — BookForge keeps no catalog to show (BF-16)',
       () => {
         for (const staleLegacyKey of [false, true]) {
           const { facade: cold, local } = facadeFor(fake, { staleLegacyKey });
-          assert.deepStrictEqual(cold.getAvailableVoices(),
-            ['deathstalker', 'mistborn', 'owen-audiobook', 'sigma', 'thirdreich', 'default'],
-            'with nothing started the pickers see every voice a Crucible can be asked for — '
+          assert.deepStrictEqual(cold.getAvailableVoices(), [],
+            'with nothing started there is no server answer, and no local list stands in for one — '
             + `staleLegacyKey: ${staleLegacyKey}`);
           assert.strictEqual(cold.getEngineState(), 'stopped');
           assert.strictEqual(local.calls.startSession, 0,
@@ -656,9 +655,9 @@ async function happyPathChecks() {
       assert.strictEqual(local.calls.startSession, 0, 'the local pool must not be started');
       assert.strictEqual(fake.state.voicesAsked, 1);
       assert.strictEqual(venue.calls.enabled, 1);
-      assert.deepStrictEqual(result.voices, ['deathstalker', 'mistborn'],
-        'mapped ids, in the table\'s order, filtered to what the server advertises');
-      assert.deepStrictEqual(facade.getAvailableVoices(), ['deathstalker', 'mistborn']);
+      assert.deepStrictEqual(result.voices, ['mistborn', 'deathstalker'],
+        'the server\'s own Higgs voices, in its order — nothing mapped, nothing added');
+      assert.deepStrictEqual(facade.getAvailableVoices(), ['mistborn', 'deathstalker']);
       assert.strictEqual(facade.getEngineState(), 'warming', 'a server is up and no session is open');
       assert.strictEqual(facade.isSessionActive(), false);
       assert.ok(logLines.some((l) => /\[StreamVenue\] Listen goes to crucible "fake1" \(the first enabled server that answered\)/.test(l)),
@@ -920,12 +919,13 @@ async function refusalChecks() {
     const fake = await startFakeCrucible();
     try {
       const { facade, local } = facadeFor(fake);
-      await checkQuiet('the voice table refuses an unmapped voice and an Orpheus selection by name', async () => {
+      await checkQuiet('a voice the server does not list is refused by name, and nothing is opened (BF-16)', async () => {
         assert.strictEqual((await facade.startSession()).success, true);
         const zero = await facade.loadVoice('zeroshot-deathstalker');
         assert.strictEqual(zero.success, false);
-        assert.match(zero.error, /crucible_voice_unmapped/);
-        assert.strictEqual(fake.state.opens.length, 0, 'nothing is opened for a voice the table refuses');
+        assert.match(zero.error, /crucible_unknown_voice/);
+        assert.match(zero.error, /it offers: mistborn, deathstalker/);
+        assert.strictEqual(fake.state.opens.length, 0, 'nothing is opened for a voice the server does not list');
         assert.strictEqual(local.calls.startSession, 0);
       });
       const orpheus = facadeFor(fake, { selectedEngine: 'orpheus' });

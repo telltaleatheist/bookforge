@@ -57,13 +57,13 @@ import { CrucibleRenderRefused, describeCrucibleRefusal } from './render';
  * because a client that packs needs all of it (the SDK's own words about
  * `VoiceInfo.pace`).
  *
- * Structural rather than the SDK's row so the consumers — `higgs-models.ts` among them — can take it without importing the
+ * Structural rather than the SDK's row so the consumers — `narration-prep-budget.ts` among them — can take it without importing the
  * SDK, and so a keeper can build one without a server.
  */
 export interface CrucibleVoiceBand {
   /** The registered server name this was asked of. */
   readonly server: string;
-  /** Crucible's voice id (`CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE`'s right-hand side). */
+  /** Crucible's voice id — since BF-16 the job's own voice id. */
   readonly voice: string;
   /** The cap certificate: the most characters this voice may be handed in one chunk. */
   readonly maxChars: number;
@@ -83,6 +83,10 @@ export interface CrucibleVoiceBand {
   readonly paceCharsPerSec: number | null;
   readonly maxCharsPerSec: number | null;
   readonly minCharsPerSec: number | null;
+  /** The row's `kind` (`checkpoint` = a fine-tune), or null where the host cannot read it. */
+  readonly voiceKind: string | null;
+  /** The row's `chunkGap.injectS`, or null when the voice's join is NOT MEASURED (never zero). */
+  readonly sentenceGapS: number | null;
 }
 
 /** The band the SDK's row states, or a refusal by name. Never a guess. */
@@ -121,6 +125,8 @@ export function bandFromVoiceRow(
     paceCharsPerSec: pace.paceCharsPerSec,
     maxCharsPerSec: pace.maxCharsPerSec,
     minCharsPerSec: pace.minCharsPerSec,
+    voiceKind: row.kind ?? null,
+    sentenceGapS: row.chunkGap ? row.chunkGap.injectS : null,
   };
 }
 
@@ -148,8 +154,8 @@ export async function crucibleVoiceBand(
     throw new CrucibleRenderRefused(
       'crucible_unknown_voice',
       `crucible "${server}" has no voice "${voice}" `
-      + `(${rows.length === 0 ? 'it advertises none' : `known: ${known}`}). BookForge's catalog and `
-      + 'the server\'s are two catalogs; see CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE.',
+      + `(${rows.length === 0 ? 'it advertises none' : `known: ${known}`}). A job's voice is a Crucible `
+      + 'voice id, and this server does not list it: pick a voice it lists, or render where the voice is.',
     );
   }
   return { row, band: bandFromVoiceRow(server, voice, row) };
@@ -198,7 +204,7 @@ export function venuePackingTarget(
 /**
  * The band as a VOICE DOCUMENT carries it — the two packing rules above applied
  * once, here, so the document writer transcribes an answer instead of re-deriving
- * it (`electron/higgs-models.ts`'s `CrucibleStatedBand`, which is the same shape
+ * it (`electron/narration-prep-budget.ts`'s `CrucibleStatedBand`, which is the same shape
  * declared where no SDK import may reach).
  *
  * `localTargetChars` is this machine's catalog row for the same voice, and it is
@@ -218,6 +224,8 @@ export function statedBandForDocument(
   paceCharsPerSec: number | null;
   maxCharsPerSec: number | null;
   minCharsPerSec: number | null;
+  voiceKind: string | null;
+  sentenceGapS: number | null;
 } {
   return {
     server: band.server,
@@ -229,6 +237,8 @@ export function statedBandForDocument(
     paceCharsPerSec: band.paceCharsPerSec,
     maxCharsPerSec: band.maxCharsPerSec,
     minCharsPerSec: band.minCharsPerSec,
+    voiceKind: band.voiceKind,
+    sentenceGapS: band.sentenceGapS,
   };
 }
 

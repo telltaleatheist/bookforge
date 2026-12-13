@@ -29,6 +29,7 @@
  * for every non-resuming job, which is how a resume that merely failed to FIND
  * its checkpoint went on to destroy it.
  */
+import { readVoiceIdentity, type VoiceIdentity } from '../../shared/crucible/voice-identity';
 import { onBridgeEvent, waitForBridgeEvent } from '../bridge-events';
 import {
   checkResumeStatusFast,
@@ -153,7 +154,10 @@ interface TtsConfig {
    */
   language: string;
   ttsEngine: string;
+  /** A Crucible voice id (BF-16). */
   fineTuned: string;
+  /** Which voice under that id (`shared/crucible/voice-identity.ts`); absent = by id alone. */
+  voiceIdentity?: VoiceIdentity;
   speed: number;
   /** Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts). */
   drama3History?: string;
@@ -313,6 +317,20 @@ export const ttsConversionStep: StepModule = {
    * (`StepModule.queuesOnServer`, crucible docs/QUEUE.md).
    */
   queuesOnServer: (): boolean => true,
+  /**
+   * THE VOICE IT RENDERS (BF-16): the queue starts this row only on a server whose live row for the
+   * Crucible id is the voice the book was queued with, and can load it (Owen's ruling 5). A row whose
+   * config names no voice, or a malformed identity, is refused by name rather than placed anywhere.
+   */
+  voiceNeeded: (config: Record<string, unknown>) => {
+    const voice = typeof config['fineTuned'] === 'string' ? (config['fineTuned'] as string).trim() : '';
+    if (voice === '') {
+      throw new Error('This narration names no voice (fineTuned), so no server can be chosen for it. '
+        + 'Narrate the book again and pick a voice.');
+    }
+    const identity = readVoiceIdentity(config['voiceIdentity'], `voice "${voice}"`);
+    return identity === undefined ? { voice } : { voice, identity };
+  },
   // The rendered sentences survive a stop, and a resume skips them. That is the
   // whole reason a stopped narration must land HELD rather than cancelled.
   stopIsResumable: true,
@@ -394,6 +412,7 @@ export const ttsConversionStep: StepModule = {
         language: config.language,
         ttsEngine: config.ttsEngine,
         fineTuned: config.fineTuned,
+        ...(config.voiceIdentity === undefined ? {} : { voiceIdentity: config.voiceIdentity }),
         speed: config.speed,
         ...(config.drama3History === undefined ? {} : { drama3History: config.drama3History }),
         enableTextSplitting: config.enableTextSplitting,

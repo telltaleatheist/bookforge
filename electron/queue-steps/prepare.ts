@@ -70,6 +70,7 @@
  * held by a book that genuinely cannot proceed, not one stolen from a book that
  * can.
  */
+import type { VoiceIdentity } from '../../shared/crucible/voice-identity';
 import { onBridgeEvent } from '../bridge-events';
 import {
   prepareNarrationSession,
@@ -118,7 +119,10 @@ interface PrepProgressEvent {
 interface PrepareConfig {
   language: string;
   ttsEngine: string;
+  /** A Crucible voice id (BF-16). */
   fineTuned: string;
+  /** Which voice under that id (`shared/crucible/voice-identity.ts`); absent = by id alone. */
+  voiceIdentity?: VoiceIdentity;
   speed: number;
   enableTextSplitting: boolean;
   parallelMode?: 'sentences' | 'chapters';
@@ -233,6 +237,7 @@ export const prepareStep: StepModule = {
         language: config.language,
         ttsEngine: config.ttsEngine,
         fineTuned: config.fineTuned,
+        ...(config.voiceIdentity === undefined ? {} : { voiceIdentity: config.voiceIdentity }),
         speed: config.speed,
         enableTextSplitting: config.enableTextSplitting,
         sentencePerParagraph: config.sentencePerParagraph,

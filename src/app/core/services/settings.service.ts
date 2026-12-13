@@ -129,15 +129,13 @@ export const DEFAULT_PIPELINE_DEFAULTS: PipelineDefaults = {
   // both times. Orpheus was retired 2026-09-14 ("higgs is the frontier"), so the
   // default is Higgs.
   //
-  // THE VOICE MOVED WITH IT, for the third time and the same reason: `leah` is an
-  // Orpheus fine-tune name and Higgs has never heard of it, so leaving it here
-  // would ship exactly the unrenderable engine/voice pair the migration in
-  // `getPipelineDefaults` exists to clean up. `default` is the Higgs v3 built-in
-  // voice — chosen because it is the ONLY entry in `higgs-models.json` that needs
-  // no downloaded checkpoint, so it is the one voice a machine that has installed
-  // nothing can actually render.
+  // NO DEFAULT VOICE (BF-16). A voice is a Crucible id, and which ids exist is
+  // the servers' answer, asked when the narration dialog opens — BookForge keeps
+  // no catalog to name one from. The old default, `default`, was a catalog id that
+  // no server lists, so shipping it would be a saved voice refused on first use.
+  // Empty is "pick a voice", which the dialog says by name until one is picked.
   ttsEngine: 'higgs',
-  ttsVoice: 'default',
+  ttsVoice: '',
   ttsSpeed: 1.0,
   // Owen, 2026-12-12: "it should set the anchor as automatic".
   drama3HistoryChoice: DEFAULT_DRAMA3_HISTORY_CHOICE,

@@ -1,65 +1,42 @@
 /**
- * ONE LIST ANSWERS BOTH QUESTIONS — what the narration modal OFFERS, and what it
- * ACCEPTS.
+ * ONE LIST ANSWERS BOTH QUESTIONS — what the narration modal OFFERS, and what it ACCEPTS.
  *
- * ── The defect this file is ────────────────────────────────────────────────
+ * The offer is the SERVERS' picker (`VoicePickerDto`, asked on every open) and nothing else: since
+ * BF-16 BookForge keeps no voice catalog of its own (Owen, 2026-12-11: *"crucible … just report the
+ * voices that are available and bookforge … just list those voices"*). The validator reads the same
+ * object the dropdown was drawn from, so a voice that can be picked is a voice that is accepted, and
+ * a voice that is refused says so in the words of whoever refused it.
  *
- * The modal drew its dropdown from the SERVERS' picker (`VoicePickerDto` —
- * "which machines can speak which voice", asked over the tailnet on every open)
- * and then validated the choice against the flat LOCAL catalog
- * (`narrationVoicesFor`, a shipped file plus what `higgs-models.json` names).
- * Two lists, two authorities, and the gap between them is visible to a user in
- * both directions:
+ * ── A chosen value is a key or a bare id ───────────────────────────────────
  *
- *   - a voice a SERVER serves that this machine's catalog does not list was
- *     OFFERED in the dropdown and then refused, in a sentence that named the
- *     wrong place — *"is not a Higgs voice on this machine"* — about a render
- *     that was never going to happen on this machine;
- *   - a voice the PICKER marks unavailable (the 3090 has it, the weights are
- *     not pulled) was judged by the CATALOG's `unavailable`, which knows only
- *     about this disk — so the refusal named a local reference clip when the
- *     server's own sentence said to pull weights, and the person went to the
- *     wrong machine.
+ * A row's value is `voiceChoiceKey(id, identity)` (`shared/crucible/voice-identity.ts`). A saved
+ * default, a part-finished render's provenance and an old preset carry only the Crucible id. Owen's
+ * ruling 7: an id that equals a Crucible id just works — it resolves to the one voice the servers list
+ * under it — and an id no server lists is refused BY NAME, never substituted. An id the servers list
+ * as two DIFFERENT voices (they disagree about its adapter) is not resolved by guessing: the person
+ * picks which.
  *
- * So the offer is made ONCE, here, and the validator reads the same object the
- * dropdown was drawn from. A voice that can be picked is a voice that is
- * accepted; a voice that is refused says so in the words of whoever refused it.
- *
- * ── Why the catalog is still in here ───────────────────────────────────────
- *
- * It is not a fallback in the banned sense. `voicePicker()` is `null` until the
- * servers answer, and a modal that showed NO voices at all until a sleeping Mac
- * timed out would be a worse bug than the one this fixes. The catalog is a real,
- * shipped roster; the offer says which of the two it is (`source`), and the
- * modal draws the "no server answered" warning beside it. What must never
- * happen is presenting the catalog's answer AS the machines' answer, and
- * `source` is what stops that: every refusal below is worded from it.
- *
- * Pure — no Angular, no IPC, no `window` — so both the renderer and a keeper
- * can drive it (`tools/test-narration-voice-choice.js`).
+ * Pure — no Angular, no IPC, no `window` — so both the renderer and a keeper can drive it
+ * (`tools/test-narration-voice-choice.js`).
  */
 
 import type { VoicePickerDto } from './voice-picker-dto';
-import type { NarrationVoice } from './narration-voices';
+import { readVoiceChoice, type VoiceIdentity } from '../crucible/voice-identity';
 
 /** One row of the offer. `unavailable` is a SENTENCE or null, never ''. */
 export interface OfferedVoice {
+  /** The picker value: id and identity in one string. */
   readonly value: string;
+  /** Crucible's voice id. */
+  readonly voice: string;
+  readonly identity: VoiceIdentity;
   readonly label: string;
   readonly unavailable: string | null;
   /** The name without its heading, when `label` needs one (`VoicePickerVoice.chosenLabel`). */
   readonly chosenLabel?: string;
 }
 
-/**
- * One group of rows.
- *
- * The picker's sections are "the set of machines that can render everything
- * inside this", and `locks` says choosing here pins the venue (Owen's rule,
- * 2026-09-15). The catalog has no sections and no servers, so it answers one
- * unlabelled group that locks nothing — which is the truthful shape for a list
- * that cannot see a machine at all.
- */
+/** One group of rows: "Every server", or one server's own. */
 export interface OfferedVoiceSection {
   readonly label: string;
   readonly locks: boolean;
@@ -67,56 +44,37 @@ export interface OfferedVoiceSection {
 }
 
 /**
- * WHO MADE THIS OFFER. Read by every refusal below, because "this machine's
- * catalog does not list it" and "no server that answered serves it" send a
- * person to two different places.
+ * WHO MADE THIS OFFER. `servers` is the servers' answer; `unasked` is the moment before it arrives
+ * (or after it could not be had), when there is nothing to offer and nothing is refused on it.
  */
-export type VoiceOfferSource = 'servers' | 'catalog';
+export type VoiceOfferSource = 'servers' | 'unasked';
 
 export interface VoiceOffer {
   readonly source: VoiceOfferSource;
   readonly sections: readonly OfferedVoiceSection[];
 }
 
-/**
- * The offer: the servers' answer when there is one, the shipped catalog until
- * then.
- *
- * `picker === null` is "nobody has asked the servers yet, or they could not be
- * asked" — a real state, distinct from a picker that answered with nothing.
- */
+/** The offer for one engine: the servers' answer, or nothing yet. */
 export function voiceOffer(
   picker: VoicePickerDto | null,
-  catalog: readonly NarrationVoice[],
   /** The engine the modal has selected: the servers' list carries every engine's voices. */
   engine: string,
 ): VoiceOffer {
-  if (picker !== null) {
-    return {
-      source: 'servers',
-      sections: picker.sections.map((section) => ({
-        label: section.label,
-        locks: section.locks,
-        voices: section.voices.filter((v) => v.engine === engine).map((v) => ({
-          value: v.value,
-          label: v.label,
-          unavailable: v.unavailable,
-          ...(v.chosenLabel ? { chosenLabel: v.chosenLabel } : {}),
-        })),
-      })).filter((section) => section.voices.length > 0),
-    };
-  }
+  if (picker === null) return { source: 'unasked', sections: [] };
   return {
-    source: 'catalog',
-    sections: [{
-      label: '',
-      locks: false,
-      voices: catalog.map((v) => ({
+    source: 'servers',
+    sections: picker.sections.map((section) => ({
+      label: section.label,
+      locks: section.locks,
+      voices: section.voices.filter((v) => v.engine === engine).map((v) => ({
         value: v.value,
+        voice: v.voice,
+        identity: v.identity,
         label: v.label,
-        unavailable: v.unavailable ?? null,
+        unavailable: v.unavailable,
+        ...(v.chosenLabel ? { chosenLabel: v.chosenLabel } : {}),
       })),
-    }],
+    })).filter((section) => section.voices.length > 0),
   };
 }
 
@@ -125,29 +83,55 @@ export function offeredVoices(offer: VoiceOffer): readonly OfferedVoice[] {
   return offer.sections.flatMap((section) => section.voices);
 }
 
-/** The row this value is, or null when the offer does not carry it. */
-export function offeredVoice(offer: VoiceOffer, value: string): OfferedVoice | null {
-  return offeredVoices(offer).find((v) => v.value === value) ?? null;
+/** What a chosen value comes to against an offer. */
+export type ResolvedVoiceChoice =
+  /** One voice. `row` is a choosable row when the offer has one for it, else its greyed row. */
+  | { readonly kind: 'voice'; readonly row: OfferedVoice }
+  /** The offer does not carry it. */
+  | { readonly kind: 'not-offered' }
+  /** A bare id the servers list as two or more different voices. */
+  | { readonly kind: 'ambiguous'; readonly rows: readonly OfferedVoice[] };
+
+/** Prefer a row that can render; a voice listed greyed on one server and live on another is live. */
+function bestOf(rows: readonly OfferedVoice[]): OfferedVoice {
+  return rows.find((r) => r.unavailable === null) ?? rows[0]!;
 }
 
-/**
- * Is this value one the offer carries at all? (Not "can it render" — see
- * {@link refuseVoiceChoice}.)
- */
-export function offerCarries(offer: VoiceOffer, value: string): boolean {
-  return offeredVoice(offer, value) !== null;
+/** Resolve a chosen value (a picker key or a bare Crucible id) against the offer. */
+export function resolveVoiceChoice(offer: VoiceOffer, chosen: string): ResolvedVoiceChoice {
+  const rows = offeredVoices(offer);
+  const exact = rows.filter((r) => r.value === chosen);
+  if (exact.length > 0) return { kind: 'voice', row: bestOf(exact) };
+  const { voice, identity } = readVoiceChoice(chosen);
+  // A key the offer does not carry is a voice that changed or left: never re-matched by id alone.
+  if (identity !== undefined) return { kind: 'not-offered' };
+  const byId = rows.filter((r) => r.voice === voice);
+  if (byId.length === 0) return { kind: 'not-offered' };
+  const values = [...new Set(byId.map((r) => r.value))];
+  if (values.length > 1) return { kind: 'ambiguous', rows: byId };
+  return { kind: 'voice', row: bestOf(byId) };
+}
+
+/** The value the dropdown should show for this choice: its row's key, or the choice itself. */
+export function shownVoiceValue(offer: VoiceOffer, chosen: string): string {
+  const resolved = resolveVoiceChoice(offer, chosen);
+  return resolved.kind === 'voice' ? resolved.row.value : chosen;
+}
+
+/** Is this value one the offer carries at all? (Not "can it render" — see {@link refuseVoiceChoice}.) */
+export function offerCarries(offer: VoiceOffer, chosen: string): boolean {
+  return resolveVoiceChoice(offer, chosen).kind !== 'not-offered';
 }
 
 /**
  * Why this choice cannot be run, in the words of whoever refused it — or null.
  *
- * THE CHOICE IS NEVER REPLACED. Owen's rule after the 2026-09-06 render of
- * *Working Towards the Fuhrer* in the base speaker: a voice that does not belong
- * is refused BY NAME, never resolved to some list's first entry.
+ * THE CHOICE IS NEVER REPLACED. Owen's rule after the 2026-09-06 render of *Working Towards the
+ * Fuhrer* in the base speaker: a voice that does not belong is refused BY NAME, never resolved to
+ * some list's first entry.
  *
- * AN EMPTY OFFER IS NOT EVIDENCE. The servers are asked on every open and the
- * catalog loads asynchronously, so "the list has nothing in it" means the answer
- * has not arrived — refusing on it would block the button for the second the
+ * AN EMPTY OFFER IS NOT EVIDENCE. The servers are asked on every open, so "the list has nothing in
+ * it" means the answer has not arrived — refusing on it would block the button for the second the
  * modal takes to fill.
  */
 export function refuseVoiceChoice(
@@ -158,40 +142,31 @@ export function refuseVoiceChoice(
   if (chosen === '') {
     return `No ${engineName} voice is chosen. Pick one on the Reading tab.`;
   }
-  const rows = offeredVoices(offer);
-  if (rows.length === 0) return null;
+  if (offeredVoices(offer).length === 0) return null;
 
-  const found = rows.find((v) => v.value === chosen);
-  if (found === undefined) {
-    return offer.source === 'servers'
-      ? `"${chosen}" is not a voice any Crucible server that answered can speak. Pick one on the `
-        + 'Reading tab — the choice is never replaced with another voice.'
-      : `"${chosen}" is not a ${engineName} voice in this machine's catalog. Pick one on the `
-        + 'Reading tab — the choice is never replaced with another voice.';
+  const resolved = resolveVoiceChoice(offer, chosen);
+  const { voice } = readVoiceChoice(chosen);
+  if (resolved.kind === 'not-offered') {
+    return `"${voice}" is not a ${engineName} voice any Crucible server that answered lists. Pick a voice `
+      + 'again on the Reading tab — the choice is never replaced with another voice.';
   }
-  if (found.unavailable !== null) {
+  if (resolved.kind === 'ambiguous') {
+    return `The servers list "${voice}" as ${resolved.rows.length} different voices `
+      + `(${resolved.rows.map((r) => r.chosenLabel ?? r.label).join(', ')}). Pick the one you mean on `
+      + 'the Reading tab.';
+  }
+  if (resolved.row.unavailable !== null) {
     /*
-     * THE REFUSER'S OWN FIRST SENTENCE. The picker's reason is the SERVER's
-     * words and may name two machines refusing for two different reasons
-     * ("3090 Ti: pull the weights · M1 Ultra: install the env"); the catalog's
-     * is about this disk. Either way it is quoted, not paraphrased, because it
-     * is the only thing that says where to go.
+     * THE REFUSER'S OWN FIRST SENTENCE: the picker's reason is the SERVER's words, quoted rather
+     * than paraphrased, because it is the only thing that says where to go.
      */
-    return `The voice "${cleanVoiceLabel(found.chosenLabel ?? found.label)}" cannot render yet: `
-      + `${firstSentence(found.unavailable)}. Pick another voice on the Reading tab.`;
+    return `The voice "${resolved.row.chosenLabel ?? resolved.row.label}" cannot render yet: `
+      + `${firstSentence(resolved.row.unavailable)}. Pick another voice on the Reading tab.`;
   }
   return null;
 }
 
-/**
- * The label without the picker's own "not installed yet" tail, which the
- * refusal restates in full a few words later.
- */
-function cleanVoiceLabel(label: string): string {
-  return label.replace(/ — not installed yet$/, '');
-}
-
 /** The first sentence of a reason, so a multi-machine refusal does not run on. */
 function firstSentence(reason: string): string {
-  return reason.split('.')[0] ?? reason;
+  return (reason.split('. ')[0] ?? reason).replace(/\.$/, '');
 }

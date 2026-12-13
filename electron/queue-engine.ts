@@ -92,6 +92,9 @@ import {
  * on what a hold says. See that file's header for the whole model.
  */
 import {
+  describeVoiceIdentity, voiceAtServer, type VoiceAtServer, type VoiceIdentity, type VoiceRowFacts,
+} from '../shared/crucible/voice-identity';
+import {
   decideWaitFor,
   holdBusy,
   RETIRED_LOCAL_NARRATOR_VENUE,
@@ -340,6 +343,13 @@ export interface StepModule {
    * Absent: the pre-queue behaviour, a busy card parks the row.
    */
   queuesOnServer?(config: Record<string, unknown>): boolean;
+  /**
+   * THE VOICE THIS STEP RENDERS (BF-16), or undefined for a step that renders none. Present, it turns
+   * on admission's voice filter: the step runs only on a server whose live row for the id is this
+   * voice and can load it (Owen's ruling 5, `shared/queue/wait-for.ts`). `identity` absent is a row
+   * that named the voice by id alone. A config that cannot say is refused by the module, by name.
+   */
+  voiceNeeded?(config: Record<string, unknown>): { voice: string; identity?: VoiceIdentity } | undefined;
   /*
    * THERE IS NO `leasedModel` HOOK ANY MORE, AND ITS ABSENCE IS THE RULING.
    *
@@ -2003,6 +2013,27 @@ export async function cancel(
   if (unstoppable.length > 0) throw new Error(unstoppable.join(' '));
 }
 
+/**
+ * A STEP ADMISSION KNOWS CAN NEVER RUN AS QUEUED — its voice is on no enabled server, or its config
+ * names none (BF-16, Owen's ruling 5). Failed by name exactly as a step that failed running is: the
+ * row says why, everything downstream is skipped, and the queue idles on the error (`settleStep`'s
+ * failed arm, CLAUDE.md "Nothing idles the queue except an error").
+ */
+function failBeforeLaunch(job: QueueJob, step: QueueStep, reason: string): void {
+  forgetStepParks(step.id);
+  step.status = 'failed';
+  step.error = reason;
+  step.finishedAt = new Date().toISOString();
+  step.progress = { ...step.progress, message: reason };
+  console.error(`[QUEUE-ENGINE] ${step.label} (${step.id}) cannot run as queued: ${reason}`);
+  logFailure(job, step, reason);
+  cascadeCancel(job, step.id, `Skipped: ${step.label} failed. Fix it and run the job again.`);
+  // AN ERROR IDLES THE QUEUE, as `settleStep`'s failed arm does.
+  running = false;
+  closeRowLeasesTheQueueWillNotStart();
+  changed();
+}
+
 function settleNotStarted(job: QueueJob, step: QueueStep, reason: string): void {
   step.status = 'cancelled';
   step.error = reason;
@@ -3020,6 +3051,12 @@ export interface CrucibleRoutingHost {
     }
     | { reachable: false; detail: string }
   >;
+  /**
+   * ONE SERVER'S `GET /v1/voices`, the fields the voice filter reads (BF-16). Asked only for a step
+   * that renders a voice, cached by the engine, and refused by the server's own words when it fails.
+   * Absent on a host that cannot ask: voiced work then holds with a sentence saying so.
+   */
+  voices?(server: string): Promise<readonly VoiceRowFacts[]>;
 }
 
 /**
@@ -3154,6 +3191,7 @@ export function setResumableStopReason(reason: unknown): void {
 export function setCrucibleRoutingHost(host: CrucibleRoutingHost | null): void {
   crucibleHost = host;
   reachCache.clear();
+  voiceCache.clear();
   busyHolds.clear();
   /*
    * The sweep has nothing to sweep without a record, so it STOPS here when the
@@ -3188,6 +3226,52 @@ interface ReachEntry {
  * re-asked on the next tick rather than staying unreachable until a restart.
  */
 const reachCache = new Map<string, ReachEntry>();
+
+/**
+ * WHAT EACH SERVER LAST SAID IT CAN SPEAK — its `GET /v1/voices` rows, for the voice filter (BF-16).
+ *
+ * Asked only while a step that renders a voice is waiting for admission, never on the sweep, and
+ * held for {@link VOICE_ROWS_TTL_MS}: a voice is pulled or a server restarted on a scale of minutes,
+ * and a book that names a voice re-reads the answer on that cadence. `rows: null` with `error` is a
+ * server that would not answer the question; it counts as unknown, never as "it has no voices".
+ */
+interface VoiceRowsEntry {
+  at: number;
+  /** `null` while in flight, or when the ask failed (`error` then says why). */
+  rows: readonly VoiceRowFacts[] | null;
+  inFlight: boolean;
+  error?: string;
+}
+const voiceCache = new Map<string, VoiceRowsEntry>();
+const VOICE_ROWS_TTL_MS = 30_000;
+
+/** Ask one server for its voices unless a fresh answer or an ask is already in hand. */
+function askVoices(name: string): void {
+  const host = crucibleHost;
+  if (host === null || typeof host.voices !== 'function') return;
+  const entry = voiceCache.get(name);
+  if (entry !== undefined && (entry.inFlight || Date.now() - entry.at <= VOICE_ROWS_TTL_MS)) return;
+  voiceCache.set(name, { at: Date.now(), rows: entry?.rows ?? null, inFlight: true });
+  void host.voices(name)
+    .then((rows) => { voiceCache.set(name, { at: Date.now(), rows, inFlight: false }); })
+    .catch((err) => {
+      voiceCache.set(name, {
+        at: Date.now(), rows: null, inFlight: false, error: (err as Error)?.message || String(err),
+      });
+    })
+    .finally(() => pump());
+}
+
+/** One server's rows judged for a voice, or `unknown` while they are not in hand (and asked for). */
+function voiceAtFor(
+  server: string,
+  need: { voice: string; identity?: VoiceIdentity },
+): VoiceAtServer | { kind: 'unknown' } {
+  const entry = voiceCache.get(server);
+  if (entry === undefined || Date.now() - entry.at > VOICE_ROWS_TTL_MS) askVoices(server);
+  if (entry === undefined || entry.rows === null) return { kind: 'unknown' };
+  return voiceAtServer(entry.rows, need.voice, need.identity);
+}
 
 /** One server's 409, held for a cool-off so the queue does not hammer the door. */
 interface BusyHold {
@@ -3672,7 +3756,7 @@ type CrucibleAdmission =
       ok: true;
       venue: string;
     }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; fail?: boolean };
 
 function crucibleAdmission(
   job: QueueJob,
@@ -3698,6 +3782,11 @@ function crucibleAdmission(
    * to park. Asked by the pump of the module, once per pass.
    */
   queuesOnServer = false,
+  /*
+   * THE VOICE THIS STEP RENDERS (`StepModule.voiceNeeded`), or undefined. BF-16, Owen's ruling 5:
+   * only a server whose live row is this voice and can load it is a venue.
+   */
+  needVoice?: { voice: string; identity?: VoiceIdentity },
 ): CrucibleAdmission {
   const host = crucibleHost;
   if (host === null) {
@@ -3707,6 +3796,14 @@ function crucibleAdmission(
       ok: false,
       reason: 'Waiting: this build did not wire the queue\'s Crucible routing, so nothing can say '
         + 'where this book renders. That is a bug in BookForge, not a setting.',
+    };
+  }
+
+  if (needVoice !== undefined && typeof host.voices !== 'function') {
+    return {
+      ok: false,
+      reason: 'Waiting: this build did not wire the queue\'s voice lookup, so nothing can say which server '
+        + `has voice "${needVoice.voice}". That is a bug in BookForge, not a setting.`,
     };
   }
 
@@ -3739,6 +3836,10 @@ function crucibleAdmission(
     // is CAPABLE (`crucibleServesClass`, `routes.ts`).
     needClass,
     canServe: (server) => crucibleServesClass(server, needClass ?? '') !== 'refused',
+    ...(needVoice === undefined ? {} : {
+      needVoice: `voice "${needVoice.voice}"${needVoice.identity === undefined ? '' : ` (${describeVoiceIdentity(needVoice.identity)})`}`,
+      voiceAt: (server: string) => voiceAtFor(server, needVoice),
+    }),
   });
 
   switch (verdict.kind) {
@@ -3748,6 +3849,7 @@ function crucibleAdmission(
       askReach(verdict.server);
       return { ok: false, reason: verdict.sentence };
     case 'hold': return { ok: false, reason: verdict.sentence };
+    case 'refuse': return { ok: false, reason: verdict.sentence, fail: true };
   }
 }
 
@@ -4529,12 +4631,29 @@ export function pump(): void {
         const stepClass = step.travels === true
           ? (step.crucibleClass ?? undefined)
           : undefined;
+        /*
+         * THE VOICE THIS STEP RENDERS (BF-16). A config the module cannot read a voice from is a
+         * misconfiguration of the row, and it fails here by name rather than being placed anywhere.
+         */
+        let needVoice: { voice: string; identity?: VoiceIdentity } | undefined;
+        try {
+          needVoice = step.travels === true ? modules.get(step.type)?.voiceNeeded?.(step.config ?? {}) : undefined;
+        } catch (err) {
+          // The queue idles on the error, so this pass admits nothing more.
+          failBeforeLaunch(job, step, (err as Error)?.message || String(err));
+          return;
+        }
         const routed = step.travels === true
           ? crucibleAdmission(
             job, cardHeld, stepClass,
             modules.get(step.type)?.queuesOnServer?.(step.config ?? {}) === true,
+            needVoice,
           )
           : { ok: true as const, venue: LONGFORM_ALIGN_SET };
+        if (!routed.ok && routed.fail === true) {
+          failBeforeLaunch(job, step, routed.reason);
+          return;
+        }
         if (!routed.ok) {
           admissionBlocked = true;
           if (step.progress.admissionHold !== routed.reason) {

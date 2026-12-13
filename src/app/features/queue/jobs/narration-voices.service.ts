@@ -1,116 +1,61 @@
 /**
- * Which voices a narration run can be rendered in.
+ * Which voices a narration run can be rendered in — asked of the Crucible servers.
  *
- * ── Why this is a service and not two lists ─────────────────────────────────
- *
- * The Process page has always owned this catalog: two seeded lists, one replaced
- * at startup by the voices actually installed, the other extended by whatever
- * custom Orpheus models are sitting in the models folder. The TTS copy's Process
- * modal offers the same choice over the same file, and a second copy of the
- * catalog is a second answer to "what voices are there" — the shape of an offer
- * for a voice whose reference clip is no longer on disk, which is the exact bug
- * the runtime load replaced a hardcoded list to fix.
- *
- * So the catalog lives here, once, loaded once per app, and both doors read it.
- * `provideIn: 'root'` because it describes the MACHINE — what is installed —
- * rather than anything about a book, so two windows asking is one answer.
- *
- * ── The seeds are not fallbacks ─────────────────────────────────────────────
- *
- * They are what BookForge ships with. `load()` appends the custom Orpheus models
- * it discovers to the built-in roster; an unanswered call leaves the shipped
- * list, which is a true statement about a build whose extra voices have not been
- * downloaded. What it must never do is offer a voice that is not there.
+ * Since BF-16 BookForge keeps no voice catalog (Owen, 2026-12-11: *"crucible … just report the
+ * voices that are available and bookforge … just list those voices"*). The one list is the servers'
+ * grouped answer (`electron/crucible/voice-picker.ts`), asked every time the narration dialog opens.
+ * `provideIn: 'root'` because it describes the machines, not a book.
  */
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { ComponentService } from '../../../core/services/component.service';
-/*
- * The built-in Orpheus roster and the two catalog rules moved to `shared/` when
- * the narrate operation Foundry draws had to offer the same choice out of
- * BookForge's MAIN process — see that file. This service is still the door this
- * window asks; what it is no longer is the only place the answer is written.
- */
 import type { VoicePickerDto } from '@shared/tts/voice-picker-dto';
-import {
-  narrationVoicesFor,
-  type NarrationVoice,
-} from '@shared/tts/narration-voices';
 
-export type { NarrationVoice };
+/** One choosable option: what travels in a run's config, and what a person reads. */
+export interface NarrationVoice {
+  readonly value: string;
+  readonly label: string;
+}
 
 @Injectable({ providedIn: 'root' })
 export class NarrationVoicesService {
   private readonly components = inject(ComponentService);
 
   /**
-   * Higgs voices. UNSEEDED, and that is the difference from the two lists above.
-   *
-   * Orpheus ships voices — a roster the engine genuinely has, which is why
-   * stating it is not a fallback. Higgs ships none: every Higgs voice,
-   * including the served model's own zero-shot default, is a row in
-   * `electron/data/higgs-models.json`, so there is nothing true to say here
-   * before main answers. An empty list until `load()` returns is the honest
-   * state, and the picker showing "no voices yet" beats it showing one that
-   * cannot render.
-   */
-  private readonly higgs = signal<readonly NarrationVoice[]>([]);
-
-  /** Done once per app: the machine does not grow voices while a modal is open. */
-  private loaded = false;
-
-  /**
    * WHICH MACHINES CAN SPEAK WHICH VOICE — the servers' own answer, grouped.
    *
-   * `null` until asked, and `null` is a real state rather than "empty": it means
-   * nobody has asked the servers yet, which is different from asking and being
-   * told nothing. The picker draws the flat `higgsVoices` list until this
-   * arrives and then draws the grouped one.
-   *
-   * NOT folded into `load()` above, and the asymmetry is the point. `load()`
-   * reads a shipped file and is effectively instant; this goes to every enabled
-   * Crucible server over a tailnet and can be slow or partial. Making the modal
-   * wait on a sleeping Mac to show any voices at all would be a worse bug than
-   * the one this fixes.
+   * `null` until asked, and `null` is a real state rather than "empty": it means nobody has asked
+   * the servers yet, which is different from asking and being told nothing.
    */
   private readonly picker = signal<VoicePickerDto | null>(null);
   readonly voicePicker = computed(() => this.picker());
 
+  /** Why the servers could not be asked at all, or null. Drawn by the modal, never hidden. */
+  private readonly pickerError = signal<string | null>(null);
+  readonly voicePickerError = computed(() => this.pickerError());
+
   /**
-   * Re-asked on every open, never cached.
-   *
-   * The answer changes when a server is switched on, when weights finish
-   * pulling, and when a machine wakes up. A cached list is the defect this
-   * replaced wearing newer clothes — it just goes stale in a different place.
+   * Re-asked on every open, never cached: the answer changes when a server is switched on, when a
+   * voice is pulled and when a machine wakes up.
    */
   async loadVoicePicker(): Promise<void> {
     const api = (window as any).electron?.higgsModels;
     if (!api?.picker) {
-      console.warn('[NARRATION-VOICES] No voice-picker IPC on this build — the flat list stands.');
+      this.pickerError.set('This build has no voice-picker door, so no Crucible server can be asked for its voices.');
       return;
     }
     const res = await api.picker();
     if (!res?.success) {
       /*
-       * LOUD, AND THE GROUPED LIST STAYS NULL. Substituting the catalog list
-       * here would put back the exact defect this door exists to fix — a list
-       * that cannot see a server — while looking like it worked. The modal says
-       * the machines could not be reached; it does not quietly answer a
-       * different question.
+       * LOUD, AND THE LIST STAYS NULL. There is no catalog to substitute: the modal says the machines
+       * could not be asked, in the error's own words.
        */
       console.error('[NARRATION-VOICES] Could not ask the servers which voices they serve:', res?.error);
+      this.pickerError.set(`Could not ask the Crucible servers for their voices: ${res?.error ?? 'no answer'}`);
       this.picker.set(null);
       return;
     }
+    this.pickerError.set(null);
     this.picker.set(res.data as VoicePickerDto);
-  }
-
-  readonly higgsVoices = computed(() => this.higgs());
-
-  /** The voices THIS engine can be asked for. The shared rule, over live lists. */
-  voicesFor(engine: string): readonly NarrationVoice[] {
-    return narrationVoicesFor(engine, {
-      higgs: this.higgs(),
-    });
   }
 
   /** The installed RVC enhancement models, as the enhancement picker lists them. */
@@ -124,43 +69,4 @@ export class NarrationVoicesService {
   rvcVoiceLabel(voiceId: string): string {
     return this.rvcVoices().find((v) => v.value === voiceId)?.label || voiceId;
   }
-
-  /**
-   * Ask main what is actually installed.
-   *
-   * Silent on failure by design, and it is not a swallowed error: the seeded
-   * lists are real voices this build ships with, so a machine that cannot answer
-   * still offers a working choice. Callers `void` this — it is a refinement of
-   * an already-correct list, never a gate on showing the picker.
-   */
-  async load(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
-    await this.loadHiggs();
-  }
-
-  /**
-   * Ask main for the Higgs catalog.
-   *
-   * NOT silent on failure, unlike the two loads below it, and the asymmetry is
-   * deliberate. Those two have a real shipped list to keep when the call fails;
-   * this one has nothing, so a swallowed error would present an empty dropdown
-   * that looks exactly like "this build has no Higgs voices" — a wrong statement
-   * with no way to tell it from the true one. The catalog is a repo file whose
-   * loader already fails loud on a packaging bug, so a failure here IS news.
-   */
-  private async loadHiggs(): Promise<void> {
-    const api = (window as any).electron?.higgsModels;
-    if (!api?.list) {
-      console.warn('[NARRATION-VOICES] No higgsModels IPC on this build — Higgs voices unavailable.');
-      return;
-    }
-    const res = await api.list();
-    if (!res?.success) {
-      console.error('[NARRATION-VOICES] Failed to load the Higgs voice catalog:', res?.error);
-      return;
-    }
-    this.higgs.set(res.data as NarrationVoice[]);
-  }
-
 }

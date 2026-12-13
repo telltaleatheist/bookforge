@@ -100,7 +100,7 @@ Module._load = function (request, parent, isMain) {
 const band = require(BAND);
 const render = require(path.join(REPO, 'dist', 'electron', 'crucible', 'render.js'));
 const servers = require(path.join(REPO, 'dist', 'electron', 'crucible', 'servers.js'));
-const higgs = require(path.join(REPO, 'dist', 'electron', 'higgs-models.js'));
+const { narrationPrepBudget } = require(path.join(REPO, 'dist', 'electron', 'narration-prep-budget.js'));
 const listen = require(path.join(REPO, 'dist', 'shared', 'listen-text', 'chunks.js'));
 
 let passed = 0;
@@ -270,6 +270,9 @@ const VENUE_BAND = {
   paceCharsPerSec: 16.64,
   maxCharsPerSec: 21.63,
   minCharsPerSec: 12.8,
+  // The row's own kind and join, carried on the band since BF-16 (the catalog that knew them is gone).
+  voiceKind: 'checkpoint',
+  sentenceGapS: null,
 };
 
 async function main() {
@@ -409,7 +412,7 @@ async function main() {
       'the guard is centred on the pace the rendering machine measured');
     assert.strictEqual(stated.minCharsPerSec, 12.8);
     assert.strictEqual(stated.server, 'mac', 'the band says WHOSE numbers these are');
-    assert.deepStrictEqual(higgs.higgsPrepBudget(LOCAL_900, stated), { floorChars: 600, capChars: 800 },
+    assert.deepStrictEqual(narrationPrepBudget('higgs', stated), { floorChars: 600, capChars: 800 },
       'prep does not pack to the venue\'s band');
   });
 
@@ -418,7 +421,7 @@ async function main() {
     // served"): a fine-tune's cap, band and pace are the server's only. The local render this case
     // used to cover is deleted (docs/LEGACY-REMOVAL.md), so there is no second answer to fall to.
     const noBand = { ...band.statedBandForDocument(VENUE_BAND, null), floorChars: null };
-    assert.throws(() => higgs.higgsPrepBudget(LOCAL_900, noBand), /states no safe band/);
+    assert.throws(() => narrationPrepBudget('higgs', noBand), /states no safe band/);
   });
 
   // ── 5. what the Listen packer does with the two answers ────────────────────
@@ -457,7 +460,7 @@ async function main() {
         () => render.runCrucibleRender({
           server,
           renderId: 'venue-band-1',
-          voice: 'deathstalker',
+          voice: 'deathstalker', jobVoice: { engine: 'higgs' },
           language: 'en',
           chunks: [
             { index: 20, text: 'Short enough.' },
@@ -496,7 +499,7 @@ async function main() {
       // is abandoned rather than awaited — what is under test is the door, and
       // the event stream has its own suite (tools/test-crucible-render.js).
       const running = render.runCrucibleRender({
-        server, renderId: 'venue-band-2', voice: 'deathstalker', language: 'en',
+        server, renderId: 'venue-band-2', voice: 'deathstalker', jobVoice: { engine: 'higgs' }, language: 'en',
         chunks, sentencesDir,
       });
       running.catch(() => {});
@@ -526,7 +529,7 @@ async function main() {
     try {
       await assert.rejects(
         () => render.runCrucibleRender({
-          server, renderId: 'venue-band-3', voice: 'deathstalker', language: 'en',
+          server, renderId: 'venue-band-3', voice: 'deathstalker', jobVoice: { engine: 'higgs' }, language: 'en',
           chunks: [{ index: 0, text: 'Short enough.' }], sentencesDir,
         }),
         (err) => err.code === 'crucible_voice_states_no_edges',

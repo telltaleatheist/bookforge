@@ -2194,7 +2194,7 @@ TRAINING_HELP.deploy = [
   '  light and is not part of promotion.',
   '',
   'USAGE',
-  '    --voice <id>        catalog id in electron/data/higgs-models.json (e.g. mistborn)',
+  '    --voice <id>        the voice\'s Crucible id (e.g. mistborn)',
   '    --verdict <json>    verdict.json written by the ladder (band.py --json)',
   '    --run-dir <dir>     the TRAIN run dir, for the holdout losses behind the tie-break',
   '    --prod-name <dir>   merged dir name to promote to (e.g. mb_v6_prod)',

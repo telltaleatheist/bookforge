@@ -20,7 +20,7 @@
  * temperature/top-p/repetition controls and Orpheus and Voxtral do not, so asking
  * an Orpheus run for a temperature would be a control the engine ignores, drawn
  * next to three that it honours. Copying the flags into main would be a second
- * answer to "what can this engine do" — the drift `shared/tts/narration-voices.ts`
+ * answer to "what can this engine do" — the drift `shared/tts/narration-voices.ts` (gone with BF-16)
  * moved for, one directory over, for the same operation.
  *
  * THAT CALLER IS GONE AGAIN (2026-08-26): Owen ruled the narration dialog back
@@ -306,11 +306,10 @@ export const TTS_ENGINES: Record<TTSEngine, TtsEngineCaps> = {
     // One resident vllm-omni server per GPU; the server batches internally, and
     // it preallocates ~24 GB at 0.60 utilisation, so a second is not a thing.
     maxWorkers: 1,
-    // The roster is `electron/data/higgs-models.json`, reached over the
-    // `higgsModels` IPC — there is no built-in named-voice list to state here,
-    // the way Orpheus genuinely has one. `presets: []` is that fact, not a
-    // placeholder: a Higgs voice is either the served model's own default or a
-    // catalog artifact, and both come from the catalog.
+    // The roster is the Crucible servers' (`GET /v1/voices`, asked by the
+    // narration dialog over `higgsModels.picker`) — there is no built-in
+    // named-voice list to state here. `presets: []` is that fact, not a
+    // placeholder: BookForge keeps no voice catalog (BF-16).
     voices: { kind: 'preset', presets: [], canClone: true },
     // Sampling is FIXED at the server's own shipped defaults (temperature 1.0,
     // top_p 0.95, top_k 50). Deviations were measured across 0.3/0.7/1.0 and the

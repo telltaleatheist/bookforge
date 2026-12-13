@@ -121,7 +121,9 @@ import {
   CRUCIBLE_INTERACTIVE_QUEUE,
   crucibleQueuedLine,
 } from '../../shared/crucible/server-queue';
+import type { VoiceIdentity } from '../../shared/crucible/voice-identity';
 import {
+  assertVoiceRowFitsJob,
   assertVoiceRowLoadable,
   crucibleVoiceFor,
   describeCrucibleRefusal,
@@ -196,10 +198,12 @@ export interface RunCrucibleRerollOptions {
    * never merge into the book render's summary.
    */
   readonly renderId: string;
-  /** The session's engine. Only `higgs` maps; see `crucibleVoiceFor`. */
+  /** The session's engine: Higgs or Drama 3; see `crucibleVoiceFor`. */
   readonly ttsEngine: string;
-  /** BookForge's catalog voice id for the session (`higgsModelForJob(settings).id`). */
+  /** The session's voice: a Crucible voice id (BF-16). */
   readonly voiceId: string;
+  /** The voice identity the session was rendered with, when it recorded one (BF-16). */
+  readonly voiceIdentity?: VoiceIdentity;
   /** The session's language tag. Never guessed. */
   readonly language: string;
   /** Exactly the indices being re-rolled, with the STORED text each should speak. */
@@ -344,6 +348,11 @@ export async function runCrucibleReroll(
   // candidate states on its own request. A second call to ask for them would be
   // one fact with two fetches.
   const { row: voiceRow, band } = await crucibleVoiceBand(client, server, voice);
+  // THE SAME VOICE THE BOOK WAS READ IN (BF-16): a different voice under the id is refused by name.
+  assertVoiceRowFitsJob(voiceRow, server, voice, {
+    engine: options.ttsEngine,
+    ...(options.voiceIdentity === undefined ? {} : { identity: options.voiceIdentity }),
+  });
   assertVoiceRowLoadable(voiceRow, server, voice);
   // A RETAKE IS A RENDER, SO IT IS GUARDED TOO, and against this voice's own
   // measured band echoed straight back (Owen, 2026-09-19). A candidate rendered
@@ -533,6 +542,7 @@ export interface RerollAtVenueOptions {
   readonly renderId: string;
   readonly ttsEngine: string;
   readonly voiceId: string;
+  readonly voiceIdentity?: VoiceIdentity;
   readonly language: string;
   readonly chunks: readonly RenderChunk[];
   readonly targetDir: string;
@@ -568,6 +578,7 @@ export async function rerollAtVenue(options: RerollAtVenueOptions): Promise<Rero
     renderId: options.renderId,
     ttsEngine: options.ttsEngine,
     voiceId: options.voiceId,
+    ...(options.voiceIdentity === undefined ? {} : { voiceIdentity: options.voiceIdentity }),
     language: options.language,
     chunks: options.chunks,
     targetDir: options.targetDir,

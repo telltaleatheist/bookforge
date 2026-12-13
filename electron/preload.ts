@@ -717,69 +717,6 @@ export interface CompletedAudiobook {
 }
 
 
-/**
- * One Higgs catalog voice as `higgsModels.listCatalog` returns it — the
- * renderer-side mirror of electron/higgs-models' `HiggsModel` (this file must not
- * import from the main process).
- *
- * `_pendingNote` travels because the Settings panel SHOWS it: a voice waiting on
- * an artifact is the one a person most wants an explanation for, and the note is
- * the explanation. The narration picker only ever sees the value/label pair.
- */
-/** The measured knobs of ONE backend. See `HiggsModelDto.backends`. */
-export interface HiggsBackendCapsDto {
-  /** null = declared UNMEASURED, which for a fine-tune is a refusal. */
-  maxChars?: number | null;
-  maxCharsSource?: string | null;
-  sampling?: { temperature?: number; topP?: number; topK?: number };
-  referenceSecondsCap?: number;
-  allowedControls?: string[];
-}
-
-export interface HiggsModelDto {
-  id: string;
-  label: string;
-  engineVersion: string;
-  /**
-   * THREE shapes, not two — see electron/higgs-models.ts. 'default' is the served
-   * model's own speaker and carries NEITHER clips nor a checkpoint; it is not an
-   * empty clone, which narrator refuses by name. 'checkpoint' is a MERGED
-   * fine-tune directory (vllm-omni has no runtime LoRA path), and it is the only
-   * kind besides 'default' the narration dropdown offers.
-   */
-  kind: 'default' | 'clips' | 'checkpoint';
-  voice: {
-    clips?: Array<{ path: string; transcript: string; seconds: number }>;
-    /**
-     * ONE MERGED DIRECTORY PER ARM. The two Higgs arms cannot see each other's
-     * disks — the served one loads from inside the WSL guest, the MLX one from
-     * the Mac's own userData — so a checkpoint voice names both, and an arm with
-     * no entry is an arm the voice is NOT loadable on. `wsl` is the guest's
-     * absolute path; `darwin` is relative to the app's userData directory.
-     */
-    checkpoint?: { wsl?: string; darwin?: string };
-    scene?: string;
-  };
-  license: string;
-  commercialUse: boolean;
-  sampleRate: number;
-  addedAt: string;
-  /**
-   * ONE BLOCK PER BACKEND — `served` is vllm-omni behind WSL, `mlx` is the
-   * in-process mlx-audio sampler on the Mac, and the loader picks by ARM. They do
-   * not share numbers: a cap is produced by rendering, and the two arms sample
-   * through different implementations over different runtimes.
-   */
-  backends?: {
-    served?: HiggsBackendCapsDto;
-    mlx?: HiggsBackendCapsDto;
-  };
-  _pendingNote?: string;
-  /** The HF repo a checkpoint voice can be downloaded from, when the catalog names one. */
-  source?: { type: 'hf'; ref: string };
-  note?: string;
-}
-
 /** What every @owen/app-updater call answers. */
 export type AppUpdaterAnswer = { ok: true; value: any } | { ok: false; error: string };
 
@@ -1129,20 +1066,10 @@ export interface ElectronAPI {
     completeSetup: () => Promise<{ success: boolean; error?: string }>;
   };
   higgsModels: {
-    /** The Higgs narration roster as a picker wants it. A voice whose artifact has
-     *  not landed yet is INCLUDED, with "— not installed yet" in its label: the
-     *  catalog is the whole roster, so omitting it would leave nothing anywhere
-     *  saying the voice exists. `resolveHiggsModel` refuses to render it. */
-    list: () => Promise<{ success: boolean; data?: Array<{ value: string; label: string }>; error?: string }>;
-    /** The full catalog entries — voice ref, licence, measured caps — for the
-     *  Settings → Higgs voices panel. */
-    listCatalog: () => Promise<{ success: boolean; data?: HiggsModelDto[]; error?: string }>;
-    /** Which MACHINES can speak which voice, grouped by the set that can — the
-     *  servers' own answer, not this box's disk. A voice only one server serves
-     *  PINS the venue (Owen, 2026-09-15), which is why `missing` is part of the
-     *  reply rather than something the caller infers: a server that did not
-     *  answer contributes no voices, and treating that as "it does not have
-     *  them" would silently reroute a book. */
+    /** The narration voices, as the enabled Crucible servers report them (BF-16), grouped:
+     *  "Every server" for a voice the same and available on all of them, a section per
+     *  server otherwise. `missing` names each server that did not answer: it contributed
+     *  no voices, which is not the same as "it has none". BookForge keeps no list of its own. */
     picker: () => Promise<{ success: boolean; data?: VoicePickerDto; error?: string }>;
   };
   rvcVoices: {
@@ -2856,13 +2783,8 @@ const electronAPI: ElectronAPI = {
     completeSetup: () => ipcRenderer.invoke('bookforge:setup-complete'),
   },
   /*
-   * THE VOICE CATALOG, AND NOTHING THAT DOWNLOADS ONE.
-   *
-   * `list` is what the narration voice picker reads
-   * (`narration-voices.service.ts` → `higgsNarrationVoices`), and `listCatalog`
-   * is the Settings panel's fuller view of the same shipped file. Both read
-   * `electron/data/higgs-models.json`, which is DATA — it reads even when
-   * nothing else on this machine works.
+   * THE VOICES ARE THE SERVERS'. BookForge's voice catalog (`electron/data/higgs-models.json`)
+   * went with BF-16; the one door left asks every enabled Crucible server.
    *
    * The doctor, the env installer and the two checkpoint-download doors are
    * GONE with the local weights machinery (docs/LEGACY-REMOVAL.md). Weights are
@@ -2874,20 +2796,8 @@ const electronAPI: ElectronAPI = {
    * list, so nothing breaks by its going — see `loadOrpheus()` there.
    */
   higgsModels: {
-    list: () =>
-      ipcRenderer.invoke('higgs:list-models'),
-    listCatalog: () =>
-      ipcRenderer.invoke('higgs:list-catalog'),
-    /*
-     * WHICH MACHINES CAN SPEAK WHICH VOICE — the servers' answer, sectioned.
-     *
-     * Not a richer `list`. `list` reads the shipped catalog file and answers
-     * even when nothing else on this machine works; this one goes to every
-     * enabled Crucible server and can therefore be slow, partial, or refuse.
-     * Two different questions with two different failure modes, so two doors:
-     * a caller that needs a name for a saved voice id must not be made to wait
-     * on a tailnet to get one.
-     */
+    /* WHICH MACHINES CAN SPEAK WHICH VOICE — the servers' answer, sectioned. It can be slow,
+     * partial, or refuse; the narration dialog says which. */
     picker: () =>
       ipcRenderer.invoke('higgs:voice-picker'),
   },

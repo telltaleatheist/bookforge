@@ -34,7 +34,8 @@
  * 2. A FINE-TUNE'S BAND, PACE AND CAP. They lived in electron/data/higgs-safe-bands.json, in both
  *    arms of electron/data/higgs-models.json, and on the server. Since 2026-09-28 (Owen: "single
  *    source of truth. that source should be where the models are served") the server is the only
- *    owner, and this keeper refuses the BookForge copies coming back.
+ *    owner, and since BF-16 (2026-12-13) there is no BookForge voice catalog at all. This keeper
+ *    refuses the BookForge copies coming back.
  *
  * ── What each half asserts, and why that shape ──────────────────────────────
  *
@@ -60,8 +61,8 @@ const { execFileSync } = require('child_process');
 const REPO = path.resolve(__dirname, '..');
 const DIST = path.join(REPO, 'dist', 'electron');
 const LISTEN_TEXT_JS = path.join(REPO, 'dist', 'shared', 'listen-text', 'normalize.js');
-const HIGGS_MODELS_JS = path.join(DIST, 'higgs-models.js');
-for (const m of [LISTEN_TEXT_JS, HIGGS_MODELS_JS]) {
+const PREP_BUDGET_JS = path.join(DIST, 'narration-prep-budget.js');
+for (const m of [LISTEN_TEXT_JS, PREP_BUDGET_JS]) {
   if (!fs.existsSync(m)) {
     console.error('Compile first: npx tsc -p tsconfig.electron.json');
     process.exit(1);
@@ -77,8 +78,6 @@ const LISTEN_TEXT_TS = path.join(REPO, 'shared', 'listen-text', 'normalize.ts');
 const CAPS_TS = path.join(REPO, 'electron', 'narrator', 'text', 'caps.ts');
 const BANDS_JSON = path.join(REPO, 'electron', 'data', 'higgs-safe-bands.json');
 const CATALOG_JSON = path.join(REPO, 'electron', 'data', 'higgs-models.json');
-/** The loader reads the DIST copy, which is the only seam it has (see the header). */
-const CATALOG_DIST = path.join(DIST, 'data', 'higgs-models.json');
 
 const tests = [];
 let passed = 0, failed = 0;
@@ -235,69 +234,27 @@ test('the two implementations fold the same fixtures identically', () => {
 // voice's truth is its pinned revision's crucible-voice.toml, stated per server by GET /v1/voices
 // (electron/crucible/voice-band.ts). These checks keep the BookForge copies from coming back.
 
-/** What a fine-tune may no longer declare here, per arm. */
-const SERVER_OWNED_ARM_FIELDS = ['maxChars', 'maxCharsSource', 'safeMinChars', 'safeMaxChars', 'targetChars'];
-
-test('NO BookForge copy of a fine-tune\'s band, pace or cap', () => {
+test('NO BookForge copy of a fine-tune\'s band, pace or cap — and no voice catalog at all (BF-16)', () => {
   assert.ok(!fs.existsSync(BANDS_JSON),
     'electron/data/higgs-safe-bands.json is back. A voice\'s band is its crucible-voice.toml\'s, '
     + 'stated by GET /v1/voices; a second copy here is how the picker went empty on 2026-09-28.');
-  const catalog = readJson(CATALOG_JSON);
-  const fineTunes = catalog.models.filter((m) => m.kind === 'checkpoint');
-  assert.ok(fineTunes.length > 0, 'the catalog has no fine-tunes, so this guards nothing');
-  for (const m of fineTunes) {
-    assert.ok(!('pace' in m), m.id + ' declares a pace in higgs-models.json; the pace is the server\'s');
-    for (const arm of ['served', 'mlx']) {
-      const caps = (m.backends && m.backends[arm]) || {};
-      for (const f of SERVER_OWNED_ARM_FIELDS) {
-        assert.ok(!(f in caps), m.id + ' (' + arm + ') declares ' + f + ' in higgs-models.json; '
-          + 'a fine-tune\'s cap and band are the server\'s, on GET /v1/voices');
-      }
-    }
-  }
-});
-
-/**
- * Run `fn` against the loader with THE REPO's catalog staged into dist (the loader's only
- * seam), then put dist back exactly as it was.
- */
-function withLoadedCatalog(fn) {
-  const shipped = read(CATALOG_DIST);
-  try {
-    fs.writeFileSync(CATALOG_DIST, read(CATALOG_JSON), 'utf-8');
-    delete require.cache[require.resolve(HIGGS_MODELS_JS)];
-    return fn(require(HIGGS_MODELS_JS));
-  } finally {
-    fs.writeFileSync(CATALOG_DIST, shipped, 'utf-8');
-    delete require.cache[require.resolve(HIGGS_MODELS_JS)];
-  }
-}
-
-test('the shipped catalog loads with no overlay, and every fine-tune is still listed', () => {
-  const catalog = readJson(CATALOG_JSON);
-  withLoadedCatalog((higgs) => {
-    const loaded = higgs.listHiggsModels().map((m) => m.id);
-    for (const m of catalog.models.filter((x) => x.kind === 'checkpoint')) {
-      assert.ok(loaded.includes(m.id), m.id + ' vanished from the catalog');
-    }
-  });
+  assert.ok(!fs.existsSync(CATALOG_JSON),
+    'electron/data/higgs-models.json is back. BookForge keeps no voice catalog (BF-16): the voices '
+    + 'are what the Crucible servers report on GET /v1/voices.');
 });
 
 test('a fine-tune with no venue band is REFUSED by name, never packed to local numbers', () => {
-  const catalog = readJson(CATALOG_JSON);
-  const fineTune = catalog.models.find((m) => m.kind === 'checkpoint');
-  withLoadedCatalog((higgs) => {
-    const model = higgs.listHiggsModels().find((m) => m.id === fineTune.id);
-    const venueBand = { server: 'pc', voice: fineTune.id, maxChars: 800, ceilingChars: 700, floorChars: 400,
-      targetChars: null, paceCharsPerSec: 16.14, maxCharsPerSec: 20.98, minCharsPerSec: 12.42 };
-    assert.throws(
-      () => higgs.higgsPrepBudget(model, { ...venueBand, floorChars: null }),
-      /states no safe band/,
-      'a fine-tune was packed without the venue\'s numbers');
-    // And with the venue's band, prep packs to THOSE numbers.
-    assert.deepStrictEqual(higgs.higgsPrepBudget(model, venueBand), { floorChars: 400, capChars: 700 },
-      'the band prep packs to is not the venue\'s numbers');
-  });
+  const { narrationPrepBudget } = require(PREP_BUDGET_JS);
+  const venueBand = { server: 'pc', voice: 'deathstalker', maxChars: 800, ceilingChars: 700, floorChars: 400,
+    targetChars: null, paceCharsPerSec: 16.14, maxCharsPerSec: 20.98, minCharsPerSec: 12.42,
+    voiceKind: 'checkpoint', sentenceGapS: null };
+  assert.throws(
+    () => narrationPrepBudget('higgs', { ...venueBand, floorChars: null }),
+    /states no safe band/,
+    'a fine-tune was packed without the venue\'s numbers');
+  // And with the venue's band, prep packs to THOSE numbers.
+  assert.deepStrictEqual(narrationPrepBudget('higgs', venueBand), { floorChars: 400, capChars: 700 },
+    'the band prep packs to is not the venue\'s numbers');
 });
 
 // ── run ─────────────────────────────────────────────────────────────────────

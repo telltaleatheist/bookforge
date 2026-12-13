@@ -183,10 +183,10 @@ export function listenBandFromCaps(
   const maxChars = caps.safeMaxChars ?? caps.maxChars ?? null;
   if (typeof maxChars !== 'number' || !(maxChars > 0)) {
     throw new Error(
-      `Higgs voice '${voice}' declares no chunk length in the catalog (neither safeMaxChars nor `
-      + 'maxChars), so Listen has no band to pack its text into. Refusing to render — the Orpheus '
-      + 'cap for a same-named voice is a number for the wrong engine. See '
-      + 'electron/data/higgs-models.json.',
+      `Higgs voice '${voice}' declares no chunk length (neither safeMaxChars nor maxChars — `
+      + 'safe_max_chars / max_chars on its Crucible row), so Listen has no band to pack its text into. '
+      + 'Refusing to render — a cap from another engine for a same-named voice is a number for the '
+      + 'wrong engine.',
     );
   }
   return { openerChars, minChars: caps.safeMinChars ?? null, maxChars };

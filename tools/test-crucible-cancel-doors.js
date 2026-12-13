@@ -246,7 +246,7 @@ async function renderCancelChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'cancel-doors-render',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,

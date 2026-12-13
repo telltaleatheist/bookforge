@@ -9776,59 +9776,27 @@ function setupIpcHandlers(): void {
    * app streams too).
    */
 
-  // The Higgs narration roster. Deliberately NOT the shape of the Orpheus handler
-  // above: there is no folder discovery and no \\wsl$ models dir to touch, so no
-  // WSL liveness probe is needed — the catalog is a repo file that reads even when
-  // the VM is wedged. Errors propagate; the renderer logs them rather than
-  // presenting an empty dropdown that would be indistinguishable from "no voices".
-  ipcMain.handle('higgs:list-models', async () => {
-    try {
-      const { higgsNarrationVoices } = await import('./higgs-models.js');
-      return { success: true, data: higgsNarrationVoices(app.getPath('userData')) };
-    } catch (err) {
-      return { success: false, error: (err as Error).message };
-    }
-  });
-
   /*
    * WHICH MACHINES CAN SPEAK WHICH VOICE — asked of the machines.
    *
-   * The handler above reads the shipped catalog and answers about THIS box,
-   * which since Phase 17 is an orchestrator that renders nothing. This one asks
-   * every enabled Crucible server (`crucible/voice-picker.ts`) and returns the
-   * grouped list Owen ruled on 2026-09-15: sections by the SET of machines that
-   * can render a voice, and a voice only one machine serves pins the venue.
+   * BookForge keeps no voice catalog (BF-16): this asks every enabled Crucible
+   * server (`crucible/voice-picker.ts`) each time the narration dialog opens and
+   * returns the grouped list Owen ruled on 2026-12-13 — one "Every server"
+   * section for a voice the same and available everywhere, a section per server
+   * otherwise, and a line for each server that did not answer.
    *
-   * ERRORS PROPAGATE AS `success: false`, and the renderer must not fall back to
-   * the catalog list when it does. The two answer different questions, and
-   * quietly substituting the one that cannot see a server would restore exactly
-   * the defect this door exists to fix — while looking like it worked.
+   * ERRORS PROPAGATE AS `success: false`, and the renderer shows them: there is
+   * no other list to fall back to.
    */
   ipcMain.handle('higgs:voice-picker', async () => {
     try {
       const { narrationVoicePicker } = await import('./crucible/voice-picker.js');
-      return { success: true, data: await narrationVoicePicker(app.getPath('userData')) };
+      return { success: true, data: await narrationVoicePicker() };
     } catch (err) {
       return { success: false, error: (err as Error).message };
     }
   });
 
-
-  /**
-   * Download a Higgs checkpoint voice from its catalog `source` into this arm's
-   * directory. ~8.5 GB, so it starts because a person pressed Download and it
-   * streams the downloader's progress on the same channel the env installer
-   * uses (the panel already listens there).
-   */
-
-  ipcMain.handle('higgs:list-catalog', async () => {
-    try {
-      const { listHiggsModels } = await import('./higgs-models.js');
-      return { success: true, data: listHiggsModels() };
-    } catch (err) {
-      return { success: false, error: (err as Error).message };
-    }
-  });
 
   // Stream scheduler: main-process generation orchestration for the Play tab.
   // The renderer sends the sentence list once; audio comes back as

@@ -31,6 +31,7 @@ import * as engine from './queue-engine';
 import { registerAllStepModules } from './queue-steps';
 import type { AppendStepSpec, JobSpec } from './queue-engine';
 import { readRouting } from './crucible/routing';
+import { crucibleClientFor, CRUCIBLE_CLIENT_NAME } from './crucible/servers';
 import { activityOf, pingServer } from './crucible/probe';
 import { crucibleLeaseSeam, ownCrucibleSessionIds } from './crucible/lease';
 import { readCard } from './crucible/card-shadow';
@@ -125,6 +126,15 @@ function crucibleRoutingHost(): engine.CrucibleRoutingHost {
       // No `shadow` at all, not `null`: this read cannot see the card, which
       // is a different fact from seeing it empty (`CrucibleRoutingHost.reach`).
       return { reachable: true as const, busy: null };
+    },
+    /*
+     * THE VOICE FILTER'S READ (BF-16): one `GET /v1/voices`, the same call the narration dialog and
+     * the render door make. A refusal propagates in the server's words; the engine counts it as "not
+     * known", never as "no voices".
+     */
+    async voices(server: string) {
+      const client = await crucibleClientFor(server, CRUCIBLE_CLIENT_NAME);
+      return client.voices();
     },
   };
 }

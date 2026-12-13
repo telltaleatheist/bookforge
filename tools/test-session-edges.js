@@ -137,9 +137,8 @@ const build = (processDir) => S.buildManifest(processDir, { sentencesDir: null, 
     });
   }
 
-  await check('the catalog carries no fades of its own', () => {
-    const text = fs.readFileSync(path.resolve(__dirname, '..', 'electron', 'data', 'higgs-models.json'), 'utf8');
-    assert.ok(!/edgeFade/.test(text));
+  await check('BookForge keeps no voice catalog that could carry fades of its own (BF-16)', () => {
+    assert.ok(!fs.existsSync(path.resolve(__dirname, '..', 'electron', 'data', 'higgs-models.json')));
   });
 
   fs.rmSync(WORK, { recursive: true, force: true });

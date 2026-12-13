@@ -21,34 +21,42 @@
  * servers that did not answer travel WITH the list that is missing them.
  */
 
-/** One row of the dropdown. `value` is the voice id a render resolves. */
+import type { VoiceIdentity } from '../crucible/voice-identity';
+
+/**
+ * One row of the dropdown — one Crucible voice as the servers report it (BF-16).
+ *
+ * `value` is the voice id AND its identity (`voiceChoiceKey`), because two servers may list one id
+ * as two different voices and a dropdown carries one string per option. `voice` and `identity` are
+ * the two halves, which is what a job records.
+ */
 export interface VoicePickerVoice {
   value: string;
+  /** Crucible's voice id. What the job renders. */
+  voice: string;
+  /** Which voice under that id: the adapter, or the revision (`shared/crucible/voice-identity.ts`). */
+  identity: VoiceIdentity;
+  /** Crucible's `display`. */
   label: string;
-  /** The engine it renders on, from the catalog row it maps to. The modal lists one engine's voices. */
+  /** The engine it renders on, from the row's `narratorEngine`. The modal lists one engine's voices. */
   engine: 'higgs' | 'drama3';
-  /** The machines that can render it. Empty means none can, and `unavailable` says why. */
+  /** The machines that can render THIS voice right now. Empty means none can, and `unavailable` says why. */
   servers: string[];
   /**
-   * Why it cannot be chosen, in the refusing machine's own words, or `null`.
-   *
-   * Never an empty string, and never merged across machines when they refuse for
-   * different reasons: "pull the weights on the 3090" and "install the env on
-   * the Mac" send a person to different places.
+   * Why it cannot be chosen, in the refusing machine's own words, or `null`. Never an empty string.
    */
   unavailable: string | null;
   /**
-   * The name that stands WITHOUT its section heading, when `label` does not —
-   * "Zero-shot · Mistborn" for a row drawn as "Mistborn" under "Zero-shot".
-   * Absent means `label` already stands alone. Read wherever the voice is named
-   * outside the list: the closed dropdown, a refusal sentence.
+   * The name that stands WITHOUT its section heading, when `label` does not — "Mistborn (Mac)" for a
+   * row drawn as "Mistborn" under the Mac's heading. Read wherever the voice is named outside the
+   * list: the closed dropdown, a refusal sentence.
    */
   chosenLabel?: string;
 }
 
 /** One section: the set of machines that can render everything inside it. */
 export interface VoicePickerSection {
-  /** "Every server", "3090 Ti", "3090 Ti + M1 Ultra". */
+  /** "Every server", or one server's registered name. */
   label: string;
   servers: string[];
   /**

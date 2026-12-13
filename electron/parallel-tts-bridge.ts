@@ -161,11 +161,8 @@ import { stopAnalyticsError, stopSentence, type StopReason } from '../shared/que
 import { externalGpuJobLock } from '../shared/gpu/external-job-lock';
 /* The text server's own command line, so the global `|vllm` sweep spares it. */
 import { ownBatchPids, parseWmicProcessCsv } from '../shared/gpu/own-batch-processes';
-import {
-  higgsCheckpointArm, higgsModelForJob, higgsPrepBudget,
-  higgsVoiceCapsForModel,
-} from './higgs-models';
-import type { CrucibleStatedBand, HiggsModel, HiggsRenderOverride } from './higgs-models';
+import { narrationPrepBudget, type CrucibleStatedBand } from './narration-prep-budget';
+import { readVoiceIdentity, type VoiceIdentity } from '../shared/crucible/voice-identity';
 import {
   NARRATOR_APP_RE,
   NARRATOR_BATCH_RE,
@@ -2424,7 +2421,14 @@ export interface ParallelTtsSettings {
   /* NO `device` SINCE 2026-09-19 — see the block at the top of this file. */
   language: string;
   ttsEngine: string;
+  /** The voice: a Crucible voice id (BF-16). */
   fineTuned: string;
+  /**
+   * WHICH VOICE UNDER THAT ID (`shared/crucible/voice-identity.ts`): the job runs only on a server whose
+   * row for the id is this voice. Absent for a run named by id alone (the CLI, an older queue row).
+   * Written into session_state.json with the rest, so a Continue or a retake asks for the same voice.
+   */
+  voiceIdentity?: VoiceIdentity;
   speed: number;
   /**
    * Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts).
@@ -2444,23 +2448,12 @@ export interface ParallelTtsSettings {
   // bypassing models.json/folder resolution. fineTuned is used as the voice token.
   orpheusModelDir?: string;
   /**
-   * Higgs: render this run's voice from an EXPLICIT merged checkpoint directory
-   * and/or with explicit sampling and caps — `orpheusModelDir`'s counterpart, and
-   * deliberately not its shape.
-   *
-   * Orpheus can be pointed at a directory with one string because its voice is a
-   * prompt TOKEN. A Higgs voice is a whole certificate (the directory, this arm's
-   * cap, the safe band, the pace band, the sampling), so an override is derived
-   * onto a NAMED CATALOG VOICE — `higgsModelForRender`, which keeps every one of
-   * that voice's refusals and requires a `note` saying who asked. `fineTuned`
-   * still names the base voice; the derived id is what reaches `--higgs_voice`.
-   *
-   * It is PART OF THE SETTINGS, not a parameter, because `savePersistentState`
-   * writes the settings whole into session_state.json — so a retake or a Continue
-   * of an override render reads the same checkpoint back instead of quietly
-   * finishing the book in the catalog's voice.
+   * RETIRED: a Higgs render override (an explicit checkpoint directory or sampling, from the CLI's
+   * `--checkpoint-dir` / sampling flags). Every render is a Crucible's, and a Crucible serves published
+   * voices only, so a run carrying one is refused by name (`jobVoiceOf`) — as it already was at the
+   * render door before BF-16, one step later.
    */
-  higgsOverride?: HiggsRenderOverride;
+  higgsOverride?: { readonly note?: string; readonly checkpointDir?: string; readonly sampling?: unknown };
   /**
    * RENDER THE GENERATION STEP ON A CRUCIBLE SERVER INSTEAD OF SPAWNING
    * NARRATOR HERE (docs/CRUCIBLE_ROLLOUT_PLAN.md item 2.4).
@@ -2492,23 +2485,33 @@ export interface ParallelTtsSettings {
 }
 
 /**
- * Say ON THE LOG that this run is not the catalog's voice, and say what it is.
+ * THE VOICE THIS RUN RENDERS — a Crucible id, its identity, and the engine — checked once, by name.
  *
- * Silent on a catalog render: absence of the line means the catalog, which is
- * what nearly every render is. It names the BASE voice and the derived id
- * because the derived id is what everything downstream records
- * (`--higgs_voice`, session_state.json, job-analytics.json), and six weeks later
- * "deathstalker+ds_v8_1200" has to be traceable to a directory and a reason.
+ * BF-16: a job's voice IS a Crucible voice id; there is no catalog to resolve it through. A run that
+ * still carries a Higgs override is refused (see `higgsOverride`), and a persisted identity that is
+ * not one is refused rather than read as "any voice by that id".
  */
-function logHiggsOverride(settings: ParallelTtsSettings, model: HiggsModel): void {
-  const o = settings.higgsOverride;
-  if (!o) return;
-  console.log(
-    `[HIGGS] override for ${settings.fineTuned}: `
-    + `checkpointDir=${o.checkpointDir ?? '(catalog)'} `
-    + `sampling=${o.sampling ? JSON.stringify(o.sampling) : '(catalog)'} `
-    + `→ voice ${model.id} (${o.note})`,
-  );
+function jobVoiceOf(settings: ParallelTtsSettings): {
+  voice: string;
+  identity: VoiceIdentity | undefined;
+  engine: 'higgs' | 'drama3';
+} {
+  if (settings.higgsOverride !== undefined) {
+    throw new Error(
+      'crucible_voice_is_an_override: this run carries a Higgs render override (a checkpoint directory '
+      + 'or sampling of its own). Every render is a Crucible\'s, and a Crucible renders the voices it '
+      + 'publishes; publish the checkpoint as a Crucible voice and render that id.');
+  }
+  const engine = settings.ttsEngine === 'drama3' ? 'drama3' : settings.ttsEngine === 'higgs' ? 'higgs' : null;
+  if (engine === null) {
+    throw new Error(`crucible_engine_unsupported: a Crucible narrates Higgs and Drama 3 voices, and this run's `
+      + `engine is ${JSON.stringify(settings.ttsEngine)}.`);
+  }
+  const voice = (settings.fineTuned ?? '').trim();
+  if (voice === '') {
+    throw new Error('crucible_voice_not_named: this run names no voice (settings.fineTuned). There is no default voice.');
+  }
+  return { voice, identity: readVoiceIdentity(settings.voiceIdentity, `voice "${voice}"`), engine };
 }
 
 export interface AggregatedProgress {
@@ -3593,12 +3596,13 @@ async function venueBandForPrep(
   settings: ParallelTtsSettings,
   server: string,
 ): Promise<CrucibleStatedBand> {
-  const { crucibleVoiceFor, describeCrucibleRefusal } = await import('./crucible/render.js');
+  const { crucibleVoiceFor, describeCrucibleRefusal, assertVoiceRowFitsJob, assertVoiceRowLoadable } =
+    await import('./crucible/render.js');
   const { crucibleVoiceBand, describeVenueBand, statedBandForDocument } =
     await import('./crucible/voice-band.js');
   const { crucibleClientFor, CRUCIBLE_CLIENT_NAME } = await import('./crucible/servers.js');
-  const model = higgsModelForJob(settings);
-  const voice = crucibleVoiceFor(settings.ttsEngine, model.id);
+  const job = jobVoiceOf(settings);
+  const voice = crucibleVoiceFor(settings.ttsEngine, job.voice);
   /*
    * THE CLIENT IS A NETWORK CALL TOO. `crucibleClientFor` resolves the entry's
    * engine (`resolveEngine` -> `info()`) before `crucibleVoiceBand` asks for the
@@ -3615,19 +3619,16 @@ async function venueBandForPrep(
   } catch (err) {
     throw describeCrucibleRefusal(err, server);
   }
-  const { band } = await crucibleVoiceBand(client, server, voice);
-  // The local row's TARGET is the one number the catalog may still contribute,
-  // and `venuePackingTarget` clamps it to the venue's ceiling. Read from THIS
-  // machine's arm because that is the row a local render would have used; it is
-  // not a second opinion about the cap, which this document does not take.
-  //
-  // A machine with NO arm of its own (neither win32 nor darwin) has no local row
-  // to read a target from, and that is simply "no local target" — the venue's
-  // ceiling, floor and cap are unaffected, because none of them was ever going
-  // to come from here.
-  const arm = higgsCheckpointArm();
-  const localTarget = arm === null ? null : (higgsVoiceCapsForModel(model, arm).targetChars ?? null);
-  const stated = statedBandForDocument(band, localTarget);
+  const { row, band } = await crucibleVoiceBand(client, server, voice);
+  /*
+   * THE ROW MUST BE THE JOB'S VOICE, ON ITS ENGINE, AND LOADABLE THERE (BF-16). A server that lists
+   * a different voice under the id, or cannot load it, does not get to decide how the book is cut:
+   * `prep-band.ts` reads these refusals as "this server does not serve the voice" and asks the others.
+   */
+  assertVoiceRowFitsJob(row, server, voice, { engine: job.engine, identity: job.identity });
+  assertVoiceRowLoadable(row, server, voice);
+  // EVERY NUMBER IS THE VENUE'S. The local catalog that used to contribute a target is gone (BF-16).
+  const stated = statedBandForDocument(band, null);
   console.log(`[PARALLEL-TTS] ${describeVenueBand(band)} → prep packs to `
     + `${stated.floorChars ?? 'no floor'}-${stated.ceilingChars} chars`
     + `${stated.targetChars === null ? '' : `, target ${stated.targetChars}`}`);
@@ -3657,7 +3658,9 @@ async function bandThisPrepPacksTo(
   const { crucibleVoiceFor } = await import('./crucible/render.js');
   const { bandForPrep } = await import('./crucible/prep-band.js');
   const { readRouting, rankedServers } = await import('./crucible/routing.js');
-  const voice = crucibleVoiceFor(settings.ttsEngine, higgsModelForJob(settings).id);
+  const job = jobVoiceOf(settings);
+  const voice = crucibleVoiceFor(settings.ttsEngine, job.voice);
+  const { readVoiceVenues } = await import('./crucible/voice-venues.js');
   return bandForPrep<GenerationVenue>(voice, assigned, {
     enabled: () => rankedServers(),
     /*
@@ -3669,6 +3672,8 @@ async function bandThisPrepPacksTo(
     venueFor: (server) => decideGenerationVenue({ ...settings, crucible: { server } }),
     band: (server) => venueBandForPrep(settings, server),
     roster: () => readRouting().ranked,
+    voiceVenues: () => readVoiceVenues(voice, job.identity),
+    identity: job.identity,
   });
 }
 
@@ -3753,14 +3758,13 @@ export async function prepareSession(
   // base+adapter argv — went with the retired engine (docs/LEGACY-REMOVAL.md),
   // and `assertRunnableTtsEngine` has already refused anything but Higgs long
   // before this line. A branch here would be a branch nothing can reach.
-  const higgsModel = higgsModelForJob(settings);
-  logHiggsOverride(settings, higgsModel);
+  const job = jobVoiceOf(settings);
   // THE BAND, AS NUMBERS. The venue's `GET /v1/voices` band (`packed`, read by the caller) becomes a
   // floor and a cap HERE, and prep packs to what it is handed.
-  const budget = higgsPrepBudget(higgsModel, packed.band);
+  const budget = narrationPrepBudget(job.engine, packed.band);
   console.log(budget.targetChars !== undefined
-    ? `[PARALLEL-TTS] Prep packs ${higgsModel.id} toward ${budget.targetChars} chars (cap ${budget.capChars}) for ${venue.server}`
-    : `[PARALLEL-TTS] Prep packs ${higgsModel.id} between ${budget.floorChars} and ${budget.capChars} chars for ${venue.server}`);
+    ? `[PARALLEL-TTS] Prep packs ${job.voice} toward ${budget.targetChars} chars (cap ${budget.capChars}) for ${venue.server}`
+    : `[PARALLEL-TTS] Prep packs ${job.voice} between ${budget.floorChars} and ${budget.capChars} chars for ${venue.server}`);
 
   // Hoisted OUTSIDE the promise so the tails remain visible after it settles —
   // needed for the exit-0 validation below and the stall-timeout reject message.
@@ -3783,11 +3787,13 @@ export async function prepareSession(
         session: sessionId,
         language: settings.language,
         ttsEngine: narratorEngineId(narratorEngineFor(settings)),
-        higgsVoice: higgsModel.id,
+        higgsVoice: job.voice,
         maxChars: budget.capChars,
         floorChars: budget.floorChars,
         ...(budget.targetChars !== undefined ? { targetChars: budget.targetChars } : {}),
-        ...(higgsModel.chunkGap ? { sentenceGap: higgsModel.chunkGap.injectS } : {}),
+        // THE VOICE'S JOIN IS ITS ROW'S (`chunkGap.injectS`). Null is NOT MEASURED, and then prep's own
+        // default join applies — never zero (Owen's ruling 6).
+        ...(packed.band.sentenceGapS !== null ? { sentenceGap: packed.band.sentenceGapS } : {}),
         // ONE CHUNK PER SOURCE ROW: the language-learning pipeline and the CLI's `--as-chunks` harness.
         ...(settings.sentencePerParagraph ? { sentencePerParagraph: true } : {}),
         // Headings parsed for chapter detection but not spoken.
@@ -4149,7 +4155,10 @@ const MAX_WORKER_RETRIES = 2;  // Maximum retry attempts per worker
  */
 async function decideGenerationVenue(settings: ParallelTtsSettings): Promise<GenerationVenue> {
   const { decideWhereGenerationRuns, processVenueHost } = await import('./crucible/generation-venue.js');
-  return decideWhereGenerationRuns(settings, processVenueHost());
+  // AN UNNAMED VENUE IS CHOSEN AMONG THE SERVERS THAT HAVE THE VOICE (BF-16, Owen's ruling 5).
+  const job = jobVoiceOf(settings);
+  return decideWhereGenerationRuns(settings, processVenueHost(),
+    { voice: job.voice, ...(job.identity === undefined ? {} : { identity: job.identity }) });
 }
 
 /**
@@ -4344,7 +4353,8 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
   void (async () => {
     try {
       const { crucibleVoiceFor, runCrucibleRender } = await import('./crucible/render.js');
-      const voice = crucibleVoiceFor(settings.ttsEngine, higgsModelForJob(settings).id);
+      const job = jobVoiceOf(settings);
+      const voice = crucibleVoiceFor(settings.ttsEngine, job.voice);
       const chunks = await crucibleChunksForSession(session);
       if (session.cancelled) return;
       if (chunks.length === 0) {
@@ -4358,8 +4368,8 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
       }
 
       await logger.log('INFO', jobId,
-        `Crucible render on "${server}": ${chunks.length} chunk(s), voice "${voice}" `
-        + `(BookForge voice ${higgsModelForJob(settings).id})`);
+        `Crucible render on "${server}": ${chunks.length} chunk(s), voice "${voice}"`
+        + `${job.identity === undefined ? '' : ` (${job.identity.adapter !== null ? `adapter ${job.identity.adapter}` : `revision ${job.identity.revision}`})`}`);
       writeWorkerLog(`[CRUCIBLE] ${server}: submitting ${chunks.length} chunk(s) as "${voice}"`);
 
       // A DRAMA 3 RENDER STATES ITS HISTORY, the run's choice (BF-17), and a resume picks up each
@@ -4399,6 +4409,7 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
         server,
         renderId: jobId,
         voice,
+        jobVoice: { engine: job.engine, ...(job.identity === undefined ? {} : { identity: job.identity }) },
         language: settings.language,
         chunks,
         seeds,

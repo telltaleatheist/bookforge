@@ -46,7 +46,8 @@
 
 import type { VenueHost } from './generation-venue';
 import { crucibleClientFor, CRUCIBLE_CLIENT_NAME } from './servers';
-import { CrucibleRenderRefused, crucibleVoiceFor, describeCrucibleRefusal } from './render';
+import { CrucibleRenderRefused, assertVoiceRowFitsJob, crucibleVoiceFor, describeCrucibleRefusal } from './render';
+import type { VoiceIdentity } from '../../shared/crucible/voice-identity';
 import { venueForRunStep, type RunVenue } from './step-venue';
 
 /** What a voice's ladder says, and where it was read. */
@@ -69,10 +70,12 @@ export interface CrucibleVoiceLadderOptions {
   readonly runVenueSource?: string;
   /** The routing record and the network — `processVenueHost()` in the app. */
   readonly host: VenueHost;
-  /** The session's engine. Refused by name inside `crucibleVoiceFor` if not Higgs. */
+  /** The session's engine. Refused by name inside `crucibleVoiceFor` if not Higgs or Drama 3. */
   readonly ttsEngine: string;
-  /** BookForge's own voice id, mapped to Crucible's by `crucibleVoiceFor`. */
+  /** The session's voice: a Crucible voice id (BF-16). */
   readonly voiceId: string;
+  /** The voice identity the session was rendered with, when it recorded one. */
+  readonly voiceIdentity?: VoiceIdentity;
 }
 
 export async function crucibleVoiceLadder(
@@ -103,6 +106,11 @@ export async function crucibleVoiceLadder(
       + `(${rows.length === 0 ? 'it advertises none' : `known: ${known}`}).`,
     );
   }
+  // THE SAME VOICE THE BOOK WAS READ IN (BF-16): a different voice under the id is refused by name.
+  assertVoiceRowFitsJob(row, venue.server, voice, {
+    engine: options.ttsEngine,
+    ...(options.voiceIdentity === undefined ? {} : { identity: options.voiceIdentity }),
+  });
   if (!Number.isInteger(row.takes) || row.takes < 1) {
     // A ladder shorter than one rung is a server this build cannot reason about:
     // take 0 always exists, so `0` or a non-integer is a malformed document

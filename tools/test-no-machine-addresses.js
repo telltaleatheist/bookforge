@@ -86,34 +86,11 @@ const BANNED = [
 ];
 
 /**
- * THE ONE DECLARED ALLOWANCE, and what it would take to remove it.
- *
- * `electron/data/higgs-models.json` names each fine-tune's MERGED DIRECTORY per
- * arm, and the `wsl` entry is required by `refuseMisshapedCheckpointPath` in
- * `electron/higgs-models.ts` to be an absolute path INSIDE THE GUEST — the
- * weights are 8.5 GB and must not sit behind the 9p mount. The catalog's own
- * comment already calls the equivalent `darwin` shape ("an absolute
- * /Users/<user>/… in a REPO-TRACKED catalog") the failure the catalog exists to
- * prevent; the `wsl` arm escaped that rule only because "the guest has a fixed
- * home", which is true of ONE guest. So these are the same defect, and they are
- * live values: changing them here stops a render on the machine that has the
- * weights.
- *
- * Removing this allowance means giving the `wsl` arm the treatment `darwin`
- * already has — store `higgs_v3_merged/<dir>` and resolve the guest root per
- * machine at document-write time — which changes narrator's voice-document
- * contract and is a cross-repo change with an in-app test behind it. It is NOT
- * this keeper's to do quietly, so it is named here instead of hidden.
- *
- * Matched on LINE CONTENT, not line number, so the allowance survives edits
- * above it and still fails on any new shape.
+ * NO ALLOWANCES. The one there was — the voice catalog's `wsl` checkpoint paths in
+ * `electron/data/higgs-models.json`, and the catalog keeper that bound to them — went
+ * with the catalog in BF-16: a voice's weights are its Crucible's business.
  */
-const ALLOWED = [
-  { file: 'electron/data/higgs-models.json', contains: '/home/telltale/higgs_v3_merged/' },
-  // The four assertions in the catalog's keeper that bind to the live value
-  // above. Its other fixtures use a neutral guest home.
-  { file: 'tools/test-higgs-engine.js', contains: '/home/telltale/higgs_v3_merged/ds_v8_rvcbed1_3658_prod' },
-];
+const ALLOWED = [];
 
 /** Extensions that are never text. A NUL byte sniff catches the rest. */
 const BINARY_EXT = new Set([

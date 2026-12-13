@@ -51,10 +51,9 @@
  * the session holds the card WITHOUT occupying the exclusive lane (PHASE7-LANES
  * section 5.1; `Residency.claim(holder, may_mutate=False)`). So:
  *
- *  - `loadVoice(v)` OPENS the session on the mapped Crucible voice. The mapping
- *    is `render.ts`'s `CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE`, imported rather than
- *    copied (one table, one owner). A voice switch closes the session and opens
- *    another.
+ *  - `loadVoice(v)` OPENS the session on Crucible voice `v` — a voice IS its
+ *    Crucible id since BF-16; there is no BookForge catalog to map it through.
+ *    A voice switch closes the session and opens another.
  *  - **The streaming door never loads a voice.** PHASE3-TTS.md section 6: *"A
  *    render job may load its voice; a stream may not."* The server refuses
  *    `voice_not_resident` naming what IS resident, and so does this file — it
@@ -135,8 +134,8 @@ import {
   CrucibleRowSession,
   type CrucibleRowChunk,
 } from '../../shared/listen-client/crucible-rows.js';
-import { CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE, CrucibleRenderRefused, crucibleVoiceFor } from './render';
-import { listHiggsModels, voiceEngineOf } from '../higgs-models';
+import { CrucibleRenderRefused, crucibleVoiceFor } from './render';
+import { narratedEngineOf, voiceRowAvailable } from '../../shared/crucible/voice-identity';
 import { bandFromVoiceRow, venuePackingCeiling, type CrucibleVoiceBand } from './voice-band';
 import { decideWhereGenerationRuns, type VenueHost } from './generation-venue';
 import { recordCrucibleStreamRow, takeChunkGuards } from '../chunk-guard-ledger';
@@ -572,7 +571,7 @@ export class CrucibleStreamingEngine {
     this.starting = false;
     this.idleWatch.arm();
     console.log(`[CrucibleStream] crucible "${this.server}" is up for Listen: `
-      + `${this.serverRows.length} voice(s) advertised, ${this.getAvailableVoices().length} mapped`);
+      + `${this.serverRows.length} voice(s) advertised, ${this.getAvailableVoices().length} Higgs voice(s) it can stream`);
     this.broadcastState();
     return { success: true, voices: this.getAvailableVoices() };
   };
@@ -592,6 +591,16 @@ export class CrucibleStreamingEngine {
     } catch (err) {
       if (err instanceof CrucibleRenderRefused) return { success: false, error: err.message };
       throw err;
+    }
+    // A VOICE THE SERVER DOES NOT LIST IS REFUSED HERE, by name (BF-16): the id is Crucible's, so the
+    // server's own list is the only thing that can say it exists. Nothing is opened for it.
+    if (!this.getAvailableVoices().includes(crucibleVoice)) {
+      const offered = this.getAvailableVoices();
+      return {
+        success: false,
+        error: `crucible_unknown_voice: crucible "${server}" offers no Higgs voice "${crucibleVoice}" to stream `
+          + `(${offered.length === 0 ? 'it offers none' : `it offers: ${offered.join(', ')}`}). Pick one it lists.`,
+      };
     }
     const current = this.live;
     if (current !== null && current.voice === voice) return { success: true };
@@ -848,12 +857,16 @@ export class CrucibleStreamingEngine {
     // Listen streams Higgs only (`StreamEngineName`), so on any other selection a
     // Crucible offers nothing here.
     if (this.deps.selectedEngine() !== 'higgs') return [];
-    // The map holds Drama 3 voices too since 2026-12-08; Listen offers the Higgs ones.
-    const drama3 = new Set(listHiggsModels().filter((m) => voiceEngineOf(m) === 'drama3').map((m) => m.id));
-    const mapped = Object.keys(CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE).filter((id) => !drama3.has(id));
+    /*
+     * THE BOUND SERVER'S OWN HIGGS VOICES (BF-16): every row it reports on `higgs-v3` that it can
+     * load and that needs no clip from the request. Before the server has answered there is no list
+     * — BookForge keeps none of its own to show in the meantime.
+     */
     const rows = this.serverRows;
-    if (rows === null) return mapped;
-    return mapped.filter((id) => rows.some((row) => row.id === CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE[id]));
+    if (rows === null) return [];
+    return rows
+      .filter((row) => narratedEngineOf(row.narratorEngine) === 'higgs' && !row.needsReference && voiceRowAvailable(row))
+      .map((row) => row.id);
   };
 
   getCurrentVoice = (): string | null => this.live?.voice ?? null;
@@ -934,9 +947,12 @@ export class CrucibleStreamingEngine {
     if (available.length === 0) {
       throw new Error(
         this.deps.selectedEngine() === 'higgs'
-          ? `crucible "${this.server ?? '(none bound)'}" advertises none of the voices BookForge can ask a `
-            + 'Crucible for (CRUCIBLE_VOICE_BY_BOOKFORGE_VOICE), so there is nothing to stream. Pull a voice '
-            + 'there: `crucible voices pull <id>`.'
+          ? (this.serverRows === null
+            ? `crucible "${this.server ?? '(none bound)'}" has not been asked for its voices yet (startSession), `
+              + 'and BookForge keeps no voice list of its own, so there is no default voice to name.'
+            : `crucible "${this.server ?? '(none bound)'}" reports no Higgs voice it can stream (narrator `
+              + 'engine higgs-v3, loadable, needing no reference clip), so there is nothing to stream. Pull a '
+              + 'voice there: `crucible voices pull <id>`.')
           : 'Every voice a Crucible serves is higgs-v3, and Higgs is the one engine this build streams. '
             + 'Select Higgs in Settings — the local narrator pool it used to fall to is deleted.',
       );

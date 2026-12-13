@@ -63,13 +63,18 @@
  * by polling activity before it takes a slot. This picks a machine to ASK.
  */
 import type { RankedServerRow } from '../../shared/crucible/settings-wire';
+import type { VoiceIdentity } from '../../shared/crucible/voice-identity';
 import type { CruciblePingResult } from './probe';
+import { voiceVenueVerdict, type VoiceVenueEntry } from './voice-venues';
 
 /**
  * Which of the two answers this was. Goes on the run's log, because "why is
  * this book on the Mac" must be answerable six weeks later.
  */
-export type VenueBecause = 'the caller named it' | 'the first enabled server that answered';
+export type VenueBecause =
+  | 'the caller named it'
+  | 'the first enabled server that answered'
+  | 'the first enabled server that has the voice';
 
 /** A server's name and why it was chosen. Never a URL. */
 export type VenueDecision = { server: string; because: VenueBecause };
@@ -78,7 +83,15 @@ export type VenueDecisionCode =
   /** A caller asked for a Crucible server and named none. */
   | 'crucible_server_not_named'
   /** Not one enabled server answered. Names each one tried and what it said. */
-  | 'no_reachable_server';
+  | 'no_reachable_server'
+  /**
+   * BF-16, Owen's ruling 5: no enabled server can render the job's voice right now, though one has
+   * it or might (not loadable yet, or not answering). Expected weather for the queue; a door with no
+   * queue behind it (the CLI) says so and stops.
+   */
+  | 'voice_not_available_now'
+  /** Every enabled server answered and not one has the job's voice: a misconfiguration. */
+  | 'voice_on_no_server';
 
 /**
  * The refusal this module throws, and the ONLY thing its callers translate.
@@ -126,6 +139,20 @@ export interface VenueDecisionHost {
   enabled(): RankedServerRow[];
   /** One unauthenticated reachability check. */
   ping(name: string): Promise<CruciblePingResult>;
+  /**
+   * Every registered server's answer about one voice (`voice-venues.ts`). Asked only when the work
+   * names a voice; a host without it cannot place voiced work, and says so.
+   */
+  voiceVenues?(voice: string, identity: VoiceIdentity | undefined): Promise<VoiceVenueEntry[]>;
+}
+
+/**
+ * THE VOICE A PIECE OF WORK NEEDS (BF-16): only a server whose live row for the id is this voice,
+ * and can load it, is a candidate. `identity` absent is work that named the voice by id alone.
+ */
+export interface VenueVoice {
+  readonly voice: string;
+  readonly identity?: VoiceIdentity;
 }
 
 /**
@@ -154,6 +181,8 @@ export async function decideVenueAmongEnabled(
   named: string | undefined,
   host: VenueDecisionHost,
   words: VenueWords,
+  /** The voice the work renders, when it renders one. See {@link VenueVoice}. */
+  needVoice?: VenueVoice,
 ): Promise<VenueDecision> {
   if (named !== undefined) {
     if (typeof named !== 'string' || (named as string).trim() === '') {
@@ -165,13 +194,33 @@ export async function decideVenueAmongEnabled(
   // Throws CrucibleRoutingError `no_enabled_server` — in routing's own words,
   // which already distinguish "you have none" from "you disabled them all" and
   // name the settings page that fixes each.
-  const enabled = host.enabled();
+  let enabled = host.enabled();
+
+  /*
+   * ONLY A SERVER THAT HAS THE VOICE IS A CANDIDATE (Owen's ruling 5). Asked of every enabled server
+   * at once, and the rank order is kept among the ones that serve it.
+   */
+  let because: VenueBecause = 'the first enabled server that answered';
+  if (needVoice !== undefined) {
+    if (typeof host.voiceVenues !== 'function') {
+      throw new Error('this venue host cannot ask the servers for their voices, so voiced work cannot be '
+        + 'placed. That is a bug in BookForge, not a setting.');
+    }
+    const verdict = voiceVenueVerdict(
+      await host.voiceVenues(needVoice.voice, needVoice.identity), needVoice.voice, needVoice.identity);
+    if (verdict.kind === 'nowhere') throw new VenueDecisionRefusal('voice_on_no_server', verdict.sentence);
+    if (verdict.kind === 'wait') {
+      throw new VenueDecisionRefusal('voice_not_available_now', `${verdict.line.charAt(0).toUpperCase()}${verdict.line.slice(1)}`);
+    }
+    enabled = enabled.filter((row) => verdict.servers.includes(row.name));
+    because = 'the first enabled server that has the voice';
+  }
 
   const tried: string[] = [];
   for (const row of enabled) {
     const pong = await host.ping(row.name);
     if (pong.outcome === 'ok') {
-      return { server: row.name, because: 'the first enabled server that answered' };
+      return { server: row.name, because };
     }
     tried.push(`${row.name} (${pong.outcome}: ${pong.message})`);
   }

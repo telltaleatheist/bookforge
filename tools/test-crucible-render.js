@@ -522,41 +522,40 @@ const CHUNKS = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function voiceMapChecks() {
-  await check('the five fine-tunes and the base voice map to Crucible voice ids', () => {
+  await check('a voice IS its Crucible id: passed through as written, never mapped (BF-16)', () => {
     assert.strictEqual(render.crucibleVoiceFor('higgs', 'mistborn'), 'mistborn');
-    assert.strictEqual(render.crucibleVoiceFor('higgs', 'deathstalker'), 'deathstalker');
-    assert.strictEqual(render.crucibleVoiceFor('higgs', 'owen-audiobook'), 'owen-audiobook');
-    // The retired id is refused by name, not passed through to a server that no longer has it.
-    assert.throws(() => render.crucibleVoiceFor('higgs', 'owen'), /has no Crucible voice/);
-    assert.strictEqual(render.crucibleVoiceFor('higgs', 'sigma'), 'sigma');
-    assert.strictEqual(render.crucibleVoiceFor('higgs', 'thirdreich'), 'thirdreich');
-    // The one id that is NOT the same word on both sides, which is the whole
-    // reason the correspondence is a table and not a pass-through.
-    assert.strictEqual(render.crucibleVoiceFor('higgs', 'default'), 'higgs-default');
+    assert.strictEqual(render.crucibleVoiceFor('higgs', 'higgs-default'), 'higgs-default');
+    assert.strictEqual(render.crucibleVoiceFor('drama3', 'deathstalker-drama3'), 'deathstalker-drama3');
+    // The retired catalog ids are not translated into anything: the server that does not list
+    // them refuses them by name (`crucible_unknown_voice`), never a lookalike.
+    assert.strictEqual(render.crucibleVoiceFor('higgs', 'default'), 'default');
+    assert.throws(() => render.crucibleVoiceFor('higgs', '  '), (err) => err.code === 'crucible_voice_not_named');
   });
 
-  await check('a zero-shot voice is refused by name, never mapped onto its fine-tune', () => {
-    // Mapping `zeroshot-deathstalker` onto `deathstalker` would render a
-    // DIFFERENT SPEAKER — the trained clone instead of the clip clone — and
-    // nothing downstream would say so.
-    assert.throws(() => render.crucibleVoiceFor('higgs', 'zeroshot-deathstalker'), (err) => {
-      assert.strictEqual(err.code, 'crucible_voice_unmapped');
-      assert.ok(/zeroshot/.test(err.message), 'the refusal must say what it will not guess');
-      return true;
-    });
+  await check('the row must be the job\'s voice: engine, and identity when the job recorded one', () => {
+    const row = { narratorEngine: 'drama3', adapter: '071b5888f574', revision: 'aaaa' };
+    // By id alone (a CLI run, a pre-BF-16 queue row): Owen's ruling 7, it just works.
+    render.assertVoiceRowFitsJob(row, 'mac', 'mistborn-drama3', { engine: 'drama3' });
+    // The same adapter: the same voice, whatever the revision says.
+    render.assertVoiceRowFitsJob(row, 'mac', 'mistborn-drama3',
+      { engine: 'drama3', identity: { adapter: '071b5888f574', revision: null } });
+    assert.throws(() => render.assertVoiceRowFitsJob(row, 'mac', 'mistborn-drama3',
+      { engine: 'drama3', identity: { adapter: 'ffffffffffff', revision: null } }),
+    (err) => err.code === 'crucible_voice_differs' && /mac/.test(err.message) && /071b5888f574/.test(err.message));
+    assert.throws(() => render.assertVoiceRowFitsJob(row, 'mac', 'mistborn-drama3', { engine: 'higgs' }),
+      (err) => err.code === 'crucible_voice_engine_mismatch');
+    assert.throws(() => render.assertVoiceRowFitsJob({ ...row, narratorEngine: 'kokoro' }, 'mac', 'x', { engine: 'higgs' }),
+      (err) => err.code === 'crucible_voice_engine_unsupported');
+    // No adapter: the revision decides.
+    const plain = { narratorEngine: 'higgs-v3', adapter: null, revision: 'r1' };
+    render.assertVoiceRowFitsJob(plain, 'pc', 'sigma', { engine: 'higgs', identity: { adapter: null, revision: 'r1' } });
+    assert.throws(() => render.assertVoiceRowFitsJob(plain, 'pc', 'sigma',
+      { engine: 'higgs', identity: { adapter: null, revision: 'r2' } }), (err) => err.code === 'crucible_voice_differs');
   });
 
   await check('an Orpheus job is refused: a Crucible serves Higgs and Drama 3 voices', () => {
     assert.throws(() => render.crucibleVoiceFor('orpheus', 'mistborn'), (err) => {
       assert.strictEqual(err.code, 'crucible_engine_unsupported');
-      return true;
-    });
-  });
-
-  await check('a Drama 3 job naming a Higgs voice is refused by name (2026-12-08)', () => {
-    assert.throws(() => render.crucibleVoiceFor('drama3', 'deathstalker'), (err) => {
-      assert.strictEqual(err.code, 'crucible_voice_engine_mismatch');
-      assert.match(err.message, /renders on higgs/);
       return true;
     });
   });
@@ -586,7 +585,7 @@ async function happyPathChecks() {
     outcome = await render.runCrucibleRender({
       server,
       renderId: 'test-render-1',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -747,7 +746,7 @@ async function busyChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'test-render-busy',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -798,7 +797,7 @@ async function leasedChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'test-render-leased',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -841,7 +840,7 @@ async function cancelChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'test-render-cancel',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -893,7 +892,7 @@ async function refusalChecks() {
     await assert.rejects(() => render.runCrucibleRender({
       server: 'no-such-server',
       renderId: 'r',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir: freshSentencesDir(),
@@ -909,7 +908,7 @@ async function refusalChecks() {
     await assert.rejects(() => render.runCrucibleRender({
       server: 'anything',
       renderId: 'r',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir: missing,
@@ -925,7 +924,7 @@ async function refusalChecks() {
     await assert.rejects(() => render.runCrucibleRender({
       server: 'anything',
       renderId: 'r',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: [],
       sentencesDir: freshSentencesDir(),
@@ -942,7 +941,7 @@ async function refusalChecks() {
       await assert.rejects(() => render.runCrucibleRender({
         server,
         renderId: 'r',
-        voice: 'owen',           // the fake advertises mistborn + deathstalker only
+        voice: 'owen', jobVoice: { engine: 'higgs' },           // the fake advertises mistborn + deathstalker only
         language: 'en',
         chunks: CHUNKS,
         sentencesDir: freshSentencesDir(),
@@ -981,7 +980,7 @@ async function refusalChecks() {
       await assert.rejects(() => render.runCrucibleRender({
         server,
         renderId: 'r',
-        voice: 'mistborn',
+        voice: 'mistborn', jobVoice: { engine: 'higgs' },
         language: 'en',
         chunks: CHUNKS,
         sentencesDir: freshSentencesDir(),
@@ -1150,7 +1149,7 @@ async function wentQuietChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'test-render-quiet',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -1208,7 +1207,7 @@ async function cancelledElsewhereChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'test-render-cancelled-elsewhere',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -1262,7 +1261,7 @@ async function reconnectChecks() {
     outcome = await render.runCrucibleRender({
       server,
       renderId: 'test-render-blip',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -1336,7 +1335,7 @@ async function restartedServerChecks() {
     await render.runCrucibleRender({
       server,
       renderId: 'test-render-restart',
-      voice: 'mistborn',
+      voice: 'mistborn', jobVoice: { engine: 'higgs' },
       language: 'en',
       chunks: CHUNKS,
       sentencesDir,
@@ -1383,7 +1382,7 @@ async function drama3Checks() {
   const server = registerFake(fake.url);
   try {
     await render.runCrucibleRender({
-      server, renderId: 'test-drama3', voice: 'deathstalker-drama3', language: 'en',
+      server, renderId: 'test-drama3', voice: 'deathstalker-drama3', jobVoice: { engine: 'drama3' }, language: 'en',
       chunks: chaptered, sentencesDir: freshSentencesDir(), history: 'none',
     });
   } finally {
@@ -1409,7 +1408,7 @@ async function drama3Checks() {
   let thrown = null;
   try {
     await render.runCrucibleRender({
-      server: server2, renderId: 'test-drama3-nochapter', voice: 'deathstalker-drama3', language: 'en',
+      server: server2, renderId: 'test-drama3-nochapter', voice: 'deathstalker-drama3', jobVoice: { engine: 'drama3' }, language: 'en',
       chunks: CHUNKS, sentencesDir: freshSentencesDir(), history: 'anchor+previous',
     });
   } catch (err) {
@@ -1428,7 +1427,7 @@ async function drama3Checks() {
     const server3 = registerFake(fake3.url);
     try {
       await render.runCrucibleRender({
-        server: server3, renderId: 'test-higgs-chapter', voice: 'mistborn', language: 'en',
+        server: server3, renderId: 'test-higgs-chapter', voice: 'mistborn', jobVoice: { engine: 'higgs' }, language: 'en',
         chunks: chaptered, sentencesDir: freshSentencesDir(),
       });
     } finally {
@@ -1444,7 +1443,7 @@ async function drama3Checks() {
     const server4 = registerFake(fake4.url);
     try {
       await render.runCrucibleRender({
-        server: server4, renderId: 'test-drama3-unmeasured', voice: 'deathstalker-drama3', language: 'en',
+        server: server4, renderId: 'test-drama3-unmeasured', voice: 'deathstalker-drama3', jobVoice: { engine: 'drama3' }, language: 'en',
         chunks: chaptered, sentencesDir: freshSentencesDir(), history: 'none',
       });
     } finally {

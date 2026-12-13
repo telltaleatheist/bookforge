@@ -27,11 +27,13 @@
  * Re-asking here would be a second opinion about somebody else's card, and it
  * would refuse a perfectly good Mac render because THIS box has no WSL.
  *
- * So the rule is now the narrower, true one: **availability claims exactly one
- * thing, and it is a fact about this machine's own catalog** — whether a Higgs
- * voice is installed. The keeper pins that it makes no platform, WSL or
- * environment claim at all, because a claim about a machine that is not doing the
- * work is the same broken promise in a new costume.
+ * Then BF-16 (2026-12-13) took the last local claim away: availability used to
+ * say whether this machine's voice CATALOG had a Higgs voice installed, and
+ * BookForge keeps no catalog now. Which voices exist is the bound server's
+ * `GET /v1/voices`, asked when a session starts. So Higgs is listed available,
+ * and the keeper pins that it makes no platform, WSL, environment or catalog
+ * claim at all, because a claim about a machine that is not doing the work is the
+ * same broken promise in a new costume.
  *
  * ── And Orpheus is RETIRED, not dropped ────────────────────────────────────
  *
@@ -105,7 +107,6 @@ function checkAsync(name, fn) {
 }
 
 const stream = require(path.join(DIST, 'streaming-engine.js'));
-const higgsModels = require(path.join(DIST, 'higgs-models.js'));
 const streamJs = fs.readFileSync(path.join(DIST, 'streaming-engine.js'), 'utf-8');
 /*
  * READ WITH ITS LINE ENDINGS NORMALISED, because the source pins below are
@@ -145,13 +146,9 @@ function stub(mod, name, fn) {
 function onPlatform(opts, fn) {
   const platformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: opts.platform, configurable: true });
-  const undo = [
-    stub(higgsModels, 'listRenderableHiggsModels', () => (opts.higgsVoices ?? ['default']).map((id) => ({ id }))),
-  ];
   try {
     return fn();
   } finally {
-    undo.reverse().forEach((u) => u());
     Object.defineProperty(process, 'platform', platformDesc);
   }
 }
@@ -179,19 +176,9 @@ check('every row carries a human name, and an unavailable one carries a reason',
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-console.log('Higgs availability claims ONE thing: a voice is installed');
+console.log('Higgs availability claims nothing about this machine — the server answers (BF-16)');
 // ─────────────────────────────────────────────────────────────────────────────
-check('no voice installed → refused, whatever the platform', () => {
-  for (const platform of ['win32', 'darwin', 'linux']) {
-    const h = higgsOn(platform, { higgsVoices: [] });
-    assert.strictEqual(h.available, false, `${platform} offered Higgs with no voice`);
-    // A voice whose artifact is missing renders in the model's own speaker, which
-    // measures at 12% of the narrator's ECAPA ceiling — a different person.
-    assert.match(h.reason, /voice/i);
-  }
-});
-
-check('a voice installed → available, on EVERY platform', () => {
+check('Higgs is available, on EVERY platform', () => {
   // The platform rows this replaces refused Higgs on a Mac for want of a local
   // vLLM-Omni build, and on Windows for want of the "WSL2 for Higgs" toggle. Both
   // were questions about the LOCAL spawn, which is deleted: the engine runs on a
@@ -213,6 +200,7 @@ check('availability makes no platform, WSL or environment claim at all', () => {
   for (const claim of [
     'shouldUseWsl2ForHiggs', 'shouldUseWsl2ForOrpheus',
     'narratorNativePython', 'higgsMlxBackendPresent', 'process.platform',
+    'listRenderableHiggsModels', 'higgs-models',
   ]) {
     assert.ok(!body[0].includes(claim),
       `higgsAvailability asks about ${claim} again — that is the local spawn's `
