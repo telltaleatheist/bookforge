@@ -1044,17 +1044,17 @@ export class StudioService {
   }
 
   /**
-   * The Foundry project folder deleting this item takes with it, or null when it
-   * has none. A refusal (a manifest that will not read) comes back as `error`, the
-   * same sentence the delete itself would give.
+   * The Foundry project folders deleting this item takes with it — one per
+   * version opened in Foundry — or none. A refusal (a manifest that will not
+   * read) comes back as `error`, the same sentence the delete itself would give.
    */
-  async describeDelete(id: string): Promise<{ foundryDir: string | null; error?: string }> {
+  async describeDelete(id: string): Promise<{ foundryDirs: string[]; error?: string }> {
     const item = this.getItem(id);
-    if (!item) return { foundryDir: null, error: 'Item not found' };
+    if (!item) return { foundryDirs: [], error: 'Item not found' };
     const result = await this.electronService.manifestDescribeDelete(this.resolveProjectId(item));
     return result.success
-      ? { foundryDir: result.foundryDir ?? null }
-      : { foundryDir: null, error: result.error };
+      ? { foundryDirs: result.foundryDirs ?? [] }
+      : { foundryDirs: [], error: result.error };
   }
 
   /**

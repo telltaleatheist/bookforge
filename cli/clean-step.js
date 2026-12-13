@@ -132,22 +132,36 @@ function resolveLibraryRoot(override) {
 }
 
 /**
- * The Foundry project a BookForge book claims, joined to a path the one way
- * main.ts joins them: the manifest records a KEY, and `<library>/foundry/projects`
- * is where the keys live. A book with no record has no Foundry project — it is
- * never "the one named after the folder".
+ * The Foundry project a BookForge book's Edit in Foundry button opens, joined to
+ * a path the one way main.ts joins them: the manifest records KEYS, and
+ * `<library>/foundry/projects` is where the keys live.
+ *
+ * A book has a project per version since BF-18, so `--project` resolves the way
+ * the app's book-level door does (`resolveBookFoundryDoor`): the version the
+ * shelf would process (else the book's primary version), and that version's
+ * project. A book whose door names no
+ * version, or a version with no project, is refused by name, listing the
+ * projects it does have so `--foundry-project` can name one — never "the one
+ * named after the folder", and never a guess between versions.
  */
 async function foundryProjectFor(projectDir, libraryRoot) {
   const manifestService = require(path.join(BF_DIST, 'manifest-service.js'));
-  const ref = await manifestService.readFoundryProjectRef(projectDir);
-  if (ref === null || !said(ref.dir)) {
+  const door = await manifestService.resolveBookFoundryDoor(projectDir);
+  if (door.key === null) {
+    const listed = await manifestService.readFoundryProjects(projectDir);
+    const which = door.version === null
+      ? 'neither the shelf\'s Process precedence nor its primary version names a document'
+      : `the version its Edit in Foundry button opens ("${door.version.title}") has no Foundry project`;
     throw new Error(
-      `${path.basename(projectDir)} records no Foundry project, so there is no book to clean. `
-      + 'Open it in Foundry once from its page in BookForge, so the two are joined, and try again.');
+      `${path.basename(projectDir)}: ${which}, so there is no book to clean. `
+      + (listed.length === 0
+        ? 'Open that version in Foundry once from its row in BookForge, so the two are joined, and try again.'
+        : 'Name one of its projects with --foundry-project: '
+          + listed.map((e) => path.join(libraryRoot, 'foundry', 'projects', e.dir)).join(', ') + '.'));
   }
-  const dir = path.join(libraryRoot, 'foundry', 'projects', ref.dir);
+  const dir = path.join(libraryRoot, 'foundry', 'projects', door.key);
   if (!fs.existsSync(dir)) {
-    throw new Error(`${projectDir} claims Foundry project "${ref.dir}", and ${dir} does not exist.`);
+    throw new Error(`${projectDir} claims Foundry project "${door.key}", and ${dir} does not exist.`);
   }
   return dir;
 }

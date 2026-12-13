@@ -41,7 +41,9 @@ import { setQueueMainWindow } from './queue-steps';
 // and has to hear that the book changed just as much as the main one does.
 import { broadcastToAllWindows } from './document-stage-run';
 import * as manifestService from './manifest-service';
-import { deleteBook, describeBookDelete, setBookDeleteDoors } from './book-delete';
+import {
+  deleteBook, describeBookDelete, describeVersionDelete, setBookDeleteDoors, withdrawVersionFoundryProjects,
+} from './book-delete';
 import { discardLibraryTree, startLibraryTrashRemover, type TrashRemoverHandle }
   from './library-trash';
 import { appendJobAnalytics } from './job-analytics';
@@ -112,8 +114,8 @@ import {
   adoptFoundryProject,
   findStandaloneSource,
   foundryLandingKey,
+  foundryOpenDecision,
   foundryProjectClaims,
-  isInside,
   listAdoptableFoundryProjects,
   recordFoundryImportLanding,
   refreshAdoptedProject,
@@ -977,7 +979,7 @@ function foundryDataRoot(): string {
 /**
  * Where a hosted Foundry PROJECT lives — `<library>/foundry/projects/<key>`.
  *
- * A manifest records the KEY (`foundryProject.dir`), never a path, so this is
+ * A manifest records KEYS (`foundryProjects[].dir`), never a path, so this is
  * the one place the two are joined. Same lazy-creation rule as the root above.
  */
 function foundryProjectsDir(): string {
@@ -1047,8 +1049,8 @@ async function recordFoundryExportLanding(landing: FoundryExportLanding): Promis
     // ours, healed by the onImport announcement rather than guessed at here.
     console.error(
       `[foundry-host] Foundry exported "${landing.title}" from project "${key}", and no book in `
-      + 'this library claims that project. Nothing was recorded. Open the book in Foundry once '
-      + '(Import via Foundry) so the mapping is announced, then export again.');
+      + 'this library claims that project. Nothing was recorded. Open the version in Foundry once '
+      + 'from its row on the versions page, so its project is announced, then export again.');
     broadcastToAllWindows('foundry-host:unmatched-export', { key, title: landing.title });
     return;
   }
@@ -1167,6 +1169,9 @@ function announceFoundryImportLanding(landing: FoundryImportLanding): Promise<vo
   return recordFoundryImportLanding(
     landing,
     (bookDir) => broadcastToAllWindows('foundry-host:project-changed', { projectDir: bookDir }),
+    // A landing that could not be recorded (two files with identical contents —
+    // BF-18) was the person's press; they read why in the BookForge window.
+    (sentence) => sayToUser('Foundry', 'Not recorded as a new project', sentence),
   );
 }
 
@@ -1368,7 +1373,7 @@ async function foundryBookDirFor(projectDir: string): Promise<{ key: string; boo
   if (matches.length === 0) {
     throw new Error(
       `No book in this library is the Foundry project "${key}", so BookForge does not know what `
-      + 'to narrate. Open the book in Foundry once from its page in BookForge, so the two are '
+      + 'to narrate. Open the version in Foundry once from its row in BookForge, so the two are '
       + 'joined, and try again.');
   }
   if (matches.length > 1) {
@@ -1411,18 +1416,19 @@ async function impliedExportPathFor(projectDir: string): Promise<string> {
  * 2026-09-08). There is no export variant to file it under, by design, and a
  * run that named no version would be refused by the dialog and the run book
  * alike; naming the source version is the honest answer, because that is the
- * chain every step of this project descends from.
+ * chain every step of this project descends from. Read from the book's entry
+ * for THIS project's key: a book has a project per version since BF-18.
  */
-async function parentChainVariantId(bookDir: string): Promise<string> {
-  const ref = await manifestService.readFoundryProjectRef(bookDir);
-  if (ref === null || !ref.sourceVariantId) {
+async function parentChainVariantId(bookDir: string, key: string): Promise<string> {
+  const entry = (await manifestService.readFoundryProjects(bookDir)).find((e) => e.dir === key);
+  if (entry === undefined || !entry.sourceVariantId) {
     throw new Error(
-      `${path.basename(bookDir)} does not record which of its versions was opened in Foundry `
-      + '(foundryProject.sourceVariantId), so a narration made from a Foundry step has no version '
-      + 'to be filed under. Open the book in Foundry from its page once, so the mapping is '
-      + 'recorded, and press Narrate again.');
+      `${path.basename(bookDir)} does not record which of its versions Foundry project "${key}" was `
+      + 'made from, so a narration made from a Foundry step has no version to be filed under. Open '
+      + 'that version in Foundry from its row on the versions page once, so the project is recorded '
+      + 'for it, and press Narrate again.');
   }
-  return ref.sourceVariantId;
+  return entry.sourceVariantId;
 }
 
 /**
@@ -1668,7 +1674,7 @@ async function foundryNarrationTarget(
       + `${landing.path} instead. This Foundry predates exportEpubFromStep's \`to\` (foundry ceaad53); `
       + 'nothing was narrated and nothing was filed.');
   }
-  const variantId = await parentChainVariantId(bookDir);
+  const variantId = await parentChainVariantId(bookDir, key);
   console.log(
     `[foundry-host] narrate on ${nodeId}: implied export written to ${landing.path}, filed nowhere; `
     + `the narration is filed under version ${variantId}.`);
@@ -2064,7 +2070,7 @@ async function narrateFromFoundry(
     // Filed under the parent chain: an implied export is no version, and a
     // pending export the person asked for is not one YET — the run is queued
     // now, so the version it can name now is the one the project was made from.
-    const variantId = await parentChainVariantId(bookDir);
+    const variantId = await parentChainVariantId(bookDir, key);
     target = { bookDir, variantId, variantPath: impliedTo ?? row.outputPath, exportNodeId: nodeId };
     pending = { jobId: owner.id, stepId: landingStep.id, cleaned: context.cleaned };
     console.log(
@@ -10281,6 +10287,19 @@ function setupIpcHandlers(): void {
     } catch (err) { console.error('[variant:ensure-cover]', err); return { success: false, error: (err as Error).message }; }
   });
 
+  /**
+   * What deleting this version takes beyond its own file — the Foundry projects
+   * made from it and the exports on loan from them (BF-18) — for the
+   * confirmation, which must not promise less than the delete does.
+   */
+  ipcMain.handle('variant:describe-delete', async (_event, projectId: string, variantId: string) => {
+    try {
+      return { success: true, ...(await describeVersionDelete(projectId, variantId)) };
+    } catch (err) {
+      return { success: false, error: (err as Error).message };
+    }
+  });
+
   ipcMain.handle('variant:delete', async (_event, projectId: string, variantId: string) => {
     try {
       /*
@@ -10305,35 +10324,54 @@ function setupIpcHandlers(): void {
        */
       const exportRefusal = await withdrawFoundryExportFor(projectId, variantId);
       if (exportRefusal !== null) return { success: false, error: exportRefusal };
-      let removed: import('./manifest-types').ProjectVariant | null = null;
-      // Set true if, after removal, some OTHER surviving reference still points at
-      // the deleted variant's file — in which case we must NOT unlink it, or we'd
-      // destroy a file another version/output still needs. This is the invariant
-      // that makes "delete one version, lose another's file" impossible.
-      let stillReferenced = false;
+      /*
+       * ── AND THE FOUNDRY PROJECT MADE FROM IT GOES TOO (BF-18) ─────────────
+       *
+       * Owen, 2026-12-13: "if i delete an epub, it should delete the file." A
+       * version opened in Foundry has its own project (electron/
+       * foundry-version-projects.ts), holding the copy Foundry imported and every
+       * edit made in the window; left behind, the book went on opening it.
+       * Deleted through Foundry's own door, BEFORE a byte of ours moves, for the
+       * reason above: it can refuse. The exports on loan from that project lose
+       * their `final/` files with it, so they come off with this version, and
+       * the confirmation named them (`variant:describe-delete`).
+       */
+      const withdrawn = await withdrawVersionFoundryProjects(projectId, variantId);
+      if (withdrawn.refusal !== null) return { success: false, error: withdrawn.refusal };
+      const doomed = new Set(withdrawn.variantIds);
+      type Variant = import('./manifest-types').ProjectVariant;
+      // The rows this delete takes — the one pressed, then any on loan from its
+      // Foundry projects — each with whether its file is still needed by
+      // something that survives. A file another surviving reference still points
+      // at must NOT be unlinked, or we'd destroy a file another version/output
+      // still needs. This is the invariant that makes "delete one version, lose
+      // another's file" impossible.
+      let removedRows: { row: Variant; stillReferenced: boolean }[] = [];
       // The chains this delete also removes — a chain sourced on the file being
       // deleted is a chain whose source cannot exist. Files those chains still
       // recorded come off disk after the write is confirmed, never before.
       let removedChains: import('./manifest-service').RemovedGeneratedChain[] = [];
       const projectDirForDelete = manifestService.getProjectPath(projectId);
       const saved = await manifestService.modifyManifest(projectId, (mf) => {
+        removedRows = [];
+        removedChains = [];
         const cur = manifestService.getVariants(mf);
-        removed = cur.variants.find((v) => v.id === variantId) || null;
+        const removed = cur.variants.filter((v) => doomed.has(v.id));
         // ── The SYNTHESIZED rows must not be persisted ──────────────────────
         //
         // `getVariants` folds the archive entries into `arch:` rows that exist
         // only in its answer, and writing the whole folded list back turned every
         // one of them into a real record — so a later archive entry could never
         // become a row again, and the ghosts outlived their files. Only rows that
-        // were already ON the manifest are written back; the deleted one is
+        // were already ON the manifest are written back; the deleted ones are
         // filtered out of both.
         const recorded = new Set((mf.variants ?? []).map((v) => v.id));
         // Every version that survives, synthesized ones included: the decisions
         // below (which is primary now, is the file still referenced) are about
         // what the project HAS, and an archive mirror is one of those.
-        const survivors = cur.variants.filter((v) => v.id !== variantId);
+        const survivors = cur.variants.filter((v) => !doomed.has(v.id));
         mf.variants = survivors.filter((v) => recorded.has(v.id));
-        if (mf.primaryVariantId === variantId) mf.primaryVariantId = survivors[0]?.id;
+        if (mf.primaryVariantId && doomed.has(mf.primaryVariantId)) mf.primaryVariantId = survivors[0]?.id;
         // The TTS mark is CLEARED rather than moved to a survivor, which is the
         // opposite of what primary does one line up — deliberately. Primary is
         // the book's identity and a project must have one, so it passes to
@@ -10341,44 +10379,46 @@ function setupIpcHandlers(): void {
         // read aloud; moving it to another version would put the shelf's Process
         // button on a file the user never picked, under a mark they never made.
         // Cleared, the shelf falls back to its own precedence, which is honest.
-        if (mf.ttsVariantId === variantId) delete mf.ttsVariantId;
-        if (removed && mf.outputs?.audiobook?.path === removed.path) {
-          // The stamped row, not the raw record: outputs.audiobook carries its own
-          // professionallyRead, and keeping the DELETED file's flag on the pointer
-          // now aimed at a different recording is how a human narration came to
-          // read as TTS output (Mutineer's Moon, 2026-09-03).
-          const next = survivors.find((v) => v.kind === 'audiobook' && !v.id.startsWith('bilingual:') && recorded.has(v.id));
-          if (next) {
-            mf.outputs.audiobook = {
-              ...mf.outputs.audiobook, path: next.path, vttPath: next.vttPath, professionallyRead: next.professionallyRead,
-            };
-          } else {
-            delete mf.outputs.audiobook;
+        if (mf.ttsVariantId && doomed.has(mf.ttsVariantId)) delete mf.ttsVariantId;
+        for (const gone of removed) {
+          if (mf.outputs?.audiobook?.path === gone.path) {
+            // The stamped row, not the raw record: outputs.audiobook carries its own
+            // professionallyRead, and keeping the DELETED file's flag on the pointer
+            // now aimed at a different recording is how a human narration came to
+            // read as TTS output (Mutineer's Moon, 2026-09-03).
+            const next = survivors.find((v) => v.kind === 'audiobook' && !v.id.startsWith('bilingual:') && recorded.has(v.id));
+            if (next) {
+              mf.outputs.audiobook = {
+                ...mf.outputs.audiobook, path: next.path, vttPath: next.vttPath, professionallyRead: next.professionallyRead,
+              };
+            } else {
+              delete mf.outputs.audiobook;
+            }
+          }
+          // If this was a bilingual output, clear its pointer too — otherwise
+          // getVariants would re-fold a ghost row for the file we're deleting.
+          if (mf.outputs?.bilingualAudiobooks) {
+            for (const [pair, out] of Object.entries(mf.outputs.bilingualAudiobooks)) {
+              if ((out as { path?: string })?.path === gone.path) delete mf.outputs.bilingualAudiobooks[pair];
+            }
           }
         }
-        // If this was a bilingual output, clear its pointer too — otherwise
-        // getVariants would re-fold a ghost row for the file we're deleting.
-        if (removed && mf.outputs?.bilingualAudiobooks) {
-          for (const [pair, out] of Object.entries(mf.outputs.bilingualAudiobooks)) {
-            if ((out as { path?: string })?.path === removed.path) delete mf.outputs.bilingualAudiobooks[pair];
-          }
-        }
-        // Safety: only unlink the file if NOTHING else still references it. Compare
+        // Safety: only unlink a file if NOTHING else still references it. Compare
         // by normalized project-relative path (slash/case-insensitive), against the
         // surviving variants and the remaining audiobook/bilingual output pointers.
         // (The archive entry a synthesized variant mirrors is deliberately excluded:
         // an 'arch:' variant's file IS its archive file, so deleting that version
         // should still remove it.)
-        if (removed) {
-          const rmPath = (removed as import('./manifest-types').ProjectVariant).path;
-          const norm = (p?: string): string => (p || '').replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
-          const target = norm(rmPath);
-          const refs: Array<string | undefined> = [
-            ...survivors.map((v) => v.path),
-            mf.outputs?.audiobook?.path,
-            ...Object.values(mf.outputs?.bilingualAudiobooks || {}).map((o) => (o as { path?: string })?.path),
-          ];
-          stillReferenced = !!target && refs.some((p) => norm(p) === target);
+        const norm = (p?: string): string => (p || '').replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
+        const refs: Array<string | undefined> = [
+          ...survivors.map((v) => v.path),
+          mf.outputs?.audiobook?.path,
+          ...Object.values(mf.outputs?.bilingualAudiobooks || {}).map((o) => (o as { path?: string })?.path),
+        ];
+        for (const gone of removed) {
+          const target = norm(gone.path);
+          const stillReferenced = !!target && refs.some((p) => norm(p) === target);
+          removedRows.push({ row: gone, stillReferenced });
 
           // ── The CHAIN of custody goes with the file it hangs off ──────────
           //
@@ -10395,8 +10435,8 @@ function setupIpcHandlers(): void {
           // record still points at is not being removed from the project, so
           // nothing sourced on it has lost its source.
           if (!stillReferenced) {
-            removedChains = manifestService.dropArchiveSourcedChains(
-              mf, projectDirForDelete, rmPath);
+            removedChains.push(...manifestService.dropArchiveSourcedChains(
+              mf, projectDirForDelete, gone.path));
           }
         }
       });
@@ -10408,9 +10448,9 @@ function setupIpcHandlers(): void {
       if (!saved?.success) {
         return { success: false, error: saved?.error || 'Failed to update project — the version was not deleted.' };
       }
-      const rm = removed as import('./manifest-types').ProjectVariant | null;
-      if (rm && !stillReferenced) {
-        try { await fs.unlink(normalizeFsPath(path.join(manifestService.getProjectPath(projectId), rm.path))); } catch { /* already gone */ }
+      for (const { row, stillReferenced } of removedRows) {
+        if (stillReferenced) continue;
+        try { await fs.unlink(normalizeFsPath(path.join(manifestService.getProjectPath(projectId), row.path))); } catch { /* already gone */ }
       }
       // The working copies and narration copies of the chains that went with it.
       // Their records died in the transaction above; the files are this side of
@@ -10563,8 +10603,15 @@ function setupIpcHandlers(): void {
   // the export list — and they read the manifest and nothing else.
 
   /**
-   * Which hosted-Foundry project this book has, or null. Null is not a failure —
-   * it is the ordinary state of a book nobody has taken into Foundry yet.
+   * The project Studio's book-level Foundry door opens, or null — and which
+   * version it is about. Null is not a failure: it is the ordinary state of a
+   * book (or of that version) nobody has taken into Foundry yet.
+   *
+   * A book has a project per version since BF-18, so there is no book-level
+   * key: the door is about the version the shelf would process
+   * (`resolveBookFoundryDoor` — the Process button's own precedence, and for a
+   * book that names nothing, its primary version), and this answers that
+   * version's project.
    *
    * `dir` is the key joined onto the LIVE library root, done here for the same
    * reason `variant:list` resolves its rows here: the renderer holds no library
@@ -10573,7 +10620,8 @@ function setupIpcHandlers(): void {
   ipcMain.handle('foundry-host:project', async (_event, projectDir: string) => {
     try {
       if (!projectDir || !fsSync.existsSync(projectDir)) return { success: false, error: 'Project not found' };
-      const key = await manifestService.readFoundryProject(projectDir);
+      const door = await manifestService.resolveBookFoundryDoor(projectDir);
+      const key = door.key;
       // `standaloneSource` rides along on this read rather than getting a channel
       // of its own: the workspace asks this question once per selected book, and
       // the Reload button is drawn from the same answer that decides whether the
@@ -10586,6 +10634,7 @@ function setupIpcHandlers(): void {
         success: true,
         key,
         dir: key === null ? null : path.join(foundryProjectsDir(), key),
+        versionTitle: door.version?.title ?? null,
         standaloneSource,
       };
     } catch (err) { console.error('[foundry-host:project]', err); return { success: false, error: (err as Error).message }; }
@@ -10601,40 +10650,35 @@ function setupIpcHandlers(): void {
   // Foundry's tray, and re-exporting lands each one properly as a version.
 
   /**
-   * THE DOOR: open the Foundry window on this book.
+   * THE DOOR: open the Foundry window on a version of this book, or on the book.
    *
-   * A book WITH a project is deep-linked into it — `openFoundryWindow(dir)`
-   * pushes `project:open` once the renderer is listening, and Foundry lands on
-   * the step its ledger says the book stands on. A second press raises the
-   * window that is already open rather than making another; that is Foundry's
-   * rule, not ours.
+   * EACH VERSION HAS ITS OWN FOUNDRY PROJECT (BF-18). Owen, 2026-12-13: "i
+   * opened the pdf. it opened the pdf. then i hit open on the epub. it opened
+   * the pdf again." A book had one project, minted from whichever version was
+   * opened first, and this door sent every later Open into it. Where a press
+   * lands is now `foundryOpenDecision` (electron/foundry-adopt.ts):
    *
-   * WHAT THIS SIDE DOES TRACK, and only this: whether the window has CLOSED, so
-   * the export trays can be reconciled with the versions pages the moment the
-   * user turns back to BookForge — see `openFoundryWindowAndReconcileOnClose`,
-   * which is the only reason the press goes through a wrapper rather than
-   * straight at `foundryMount.openFoundryWindow`. Nothing about the window's
-   * life is remembered beyond that one handler.
+   *  - a version WITH a project is deep-linked into it — `openFoundryWindow(dir)`
+   *    pushes `project:open` once the renderer is listening, and Foundry lands on
+   *    the step its ledger says the book stands on. The version's file is NOT
+   *    handed over: it lies outside the project, and Foundry would import it as
+   *    a stranger and mint a second project (the Flashpoint accident,
+   *    2026-08-17). An export on loan opens the project it was made in.
+   *  - a version WITHOUT one gets the BARE window with its file. Foundry chooses
+   *    the key (it is derived from the file's own content), imports the file,
+   *    and announces the key it minted; that announcement —
+   *    `onImport` / `recordFoundryImportLanding` — records the project FOR THAT
+   *    VERSION, so its next Open deep-links, and an export landing from it comes
+   *    back as a version of that file.
+   *  - no file (Studio's book-level button) is the version the shelf would
+   *    process, by the same rules; with no such version, or none with a project,
+   *    the bare window for the person to import into.
    *
-   * A book WITHOUT one gets the BARE window — the Import-via-Foundry door. There
-   * is no project to deep-link into, and one cannot be minted from this side:
-   * Foundry chooses the key (it is derived from the file's own content), so the
-   * user imports their book inside the window and Foundry announces the key it
-   * minted. That announcement — `onImport` / `recordFoundryImportLanding` — is
-   * what records the mapping, so the NEXT press of this button deep-links, and a
-   * later export landing matches by key.
-   *
-   * 2026-08-16: that flow is the answer to what used to be an open question here
-   * ("how does the host learn a new project's key?"), settled with Foundry's
-   * first-contact callback. The unknown-key refusal in the export handler stays
-   * as the backstop for landings from genuinely alien projects — a stray file
-   * somebody imported inside the window, which belongs to no book of ours.
-   *
-   * `documentPath` names ONE FILE to land on, and it is what the versions page's
-   * Open buttons pass: the row names a file, so the press opens that file. It
-   * travels with the project dir rather than instead of it — a file inside a
-   * project adopts into that project's context on Foundry's side — and it is
-   * the LANDING, so Foundry does not also raise the project's proof sheet.
+   * A second press raises the window that is already open rather than making
+   * another; that is Foundry's rule, not ours. WHAT THIS SIDE DOES TRACK, and
+   * only this: whether the window has CLOSED, so the export trays can be
+   * reconciled with the versions pages the moment the user turns back to
+   * BookForge — see `openFoundryWindowAndReconcileOnClose`.
    */
   ipcMain.handle('foundry-host:open', async (_event, projectDir: string, documentPath?: string) => {
     try {
@@ -10659,27 +10703,32 @@ function setupIpcHandlers(): void {
       // has no reason to carry an empty folder, and this is the first moment one
       // is genuinely wanted. Recursive, so pressing the button twice is nothing.
       await fs.mkdir(foundryProjectsDir(), { recursive: true });
-      const key = await manifestService.readFoundryProject(projectDir);
-      if (key === null) {
-        await openFoundryWindowAndReconcileOnClose(undefined, document ? { document } : undefined);
+      const decision = await foundryOpenDecision(projectDir, foundryProjectsDir(), document);
+      if (decision.door === 'bare') {
+        await openFoundryWindowAndReconcileOnClose(
+          undefined, decision.document ? { document: decision.document } : undefined);
         return { success: true, opened: 'bare' as const };
       }
-      const hostedDir = path.join(foundryProjectsDir(), key);
-      if (document !== undefined && !isInside(hostedDir, document)) {
-        // A file OUTSIDE the mapped project must not travel: Foundry imports a
-        // stranger, which MINTS A SECOND PROJECT from the book's pristine copy
-        // and re-points the mapping at it — a bare tree where the user's work
-        // was (the Flashpoint accident, 2026-08-17). The press means "this
-        // book, in Foundry", and for a mapped book that IS the project, so the
-        // deep link lands there and the ledger raises the book's current step.
+      const hostedDir = path.join(foundryProjectsDir(), decision.key);
+      if (!fsSync.existsSync(hostedDir)) {
+        // The record names a project that is not in this library's Foundry
+        // folder. Importing the file again could mint a fresh project under the
+        // same content key while the real one is still syncing from another
+        // machine, so nothing is opened and the person is told which folder.
+        return {
+          success: false,
+          error: `This version's Foundry project is not in this library's Foundry folder (${hostedDir}). `
+            + 'It may not have synced to this machine yet. Nothing was opened.',
+        };
+      }
+      if (document !== undefined && decision.document === undefined) {
         console.log(
-          `[foundry-host:open] ${document} is not inside Foundry project "${key}"; opening the `
-          + 'project itself so Foundry does not import the file as a new one.');
-        document = undefined;
+          `[foundry-host:open] ${document} is version ${decision.versionId ?? '(none)'}, whose Foundry `
+          + `project is "${decision.key}"; opening that project so Foundry does not import the file as a new one.`);
       }
       await openFoundryWindowAndReconcileOnClose(
         hostedDir,
-        document ? { document } : undefined,
+        decision.document ? { document: decision.document } : undefined,
       );
       return { success: true, opened: 'project' as const };
     } catch (err) { console.error('[foundry-host:open]', err); return { success: false, error: (err as Error).message }; }

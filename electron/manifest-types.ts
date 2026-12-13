@@ -105,15 +105,33 @@ export interface ProjectManifest {
   audiobookAnalyses?: Record<string, AudiobookAnalysisManifestEntry>;
 
   /**
-   * WHICH hosted-Foundry project is this book's, or absent.
+   * THE HOSTED-FOUNDRY PROJECTS OF THIS BOOK — one per version that has been
+   * opened in Foundry, or absent/empty when none has.
    *
-   * Absent is the ordinary state and a real one: this book has no Foundry
-   * project yet. It is never defaulted and never derived from the title or the
-   * projectId — a book gets a Foundry project when one is made for it, and until
-   * then the door says "Import via Foundry" rather than pointing at a directory
-   * nobody created.
+   * Owen, 2026-12-13 (BF-18): "if i delete an epub, it should delete the file.
+   * if i upload a new one, it should upload the new one." Until then a book had
+   * ONE project (`foundryProject`), minted from whichever version was opened
+   * first, and Open on any other version landed in it — a corrected EPUB opened
+   * the flawed one it replaced, and Open on the EPUB opened the PDF. Each version
+   * now has its own project: minted the first time that version is opened,
+   * deep-linked every time after, and deleted with the version.
+   *
+   * A LIST ON THE MANIFEST, NOT A FIELD ON THE VARIANT: `arch:` versions are
+   * synthesized by `getVariants` and never persisted, so a field on them would
+   * have nowhere to live. Keyed by `sourceVariantId`; a key appears at most once
+   * per book, and a non-null source at most once (see
+   * electron/foundry-version-projects.ts for the rules and the reasons).
+   *
+   * Absent is the ordinary state and a real one, never defaulted and never
+   * derived from the title or the projectId — a project exists when Foundry
+   * announced it.
+   *
+   * The single `foundryProject?: { dir, sourceVariantId? }` it replaces is
+   * folded into this list on every read (`foldLegacyFoundryProject`, called by
+   * manifest-service's readers), and the first write drops it from disk.
+   * Nothing reads it any more.
    */
-  foundryProject?: FoundryProjectRef;
+  foundryProjects?: FoundryProjectEntry[];
 
   // `foundryExports?: FoundryExportRecord[]` was declared here from 2026-08-16
   // to 2026-08-17 — a list of REFERENCES into Foundry's own `final/` tray.
@@ -134,7 +152,7 @@ export interface ProjectManifest {
 }
 
 /**
- * The hosted Foundry project this book belongs to.
+ * ONE hosted Foundry project of a book, and the version it was made from.
  *
  * `dir` is the project KEY — the folder name under
  * `<libraryRoot>/foundry/projects/` — and not a path. An absolute path recorded
@@ -143,24 +161,23 @@ export interface ProjectManifest {
  * Main joins the key onto the live library root (`foundryProjectsDir()`), which
  * is the only place the two meet.
  */
-export interface FoundryProjectRef {
+export interface FoundryProjectEntry {
   dir: string;
   /**
    * WHICH version of this book was imported into that Foundry project — the
-   * parent every export from it derives from, or absent when the import named no
-   * version of ours.
+   * version whose Open button deep-links it, the parent every export from it
+   * derives from, and the version whose delete takes it — or null when the
+   * import named no version of ours.
    *
    * Learned at FIRST CONTACT (`onImport`), which is the only moment the answer
    * exists: Foundry announces the file the user opened, and that file is a
-   * variant of this book or it is not. An export landing has no way back to it —
-   * it names a file in `final/` whose name Foundry chose — so the answer is
-   * captured when it is known and copied onto each export's own provenance.
+   * variant of this book or it is not.
    *
-   * Absent is a real state, not a hole: a user can import a stray file into a
-   * book's Foundry project. Exports from such a project nest under nothing and
-   * render at top level rather than being attached to a guessed parent.
+   * Null is a real state, not a hole: a user can import a stray file inside the
+   * Foundry window. Exports from such a project nest under nothing and render at
+   * top level rather than being attached to a guessed parent.
    */
-  sourceVariantId?: string;
+  sourceVariantId: string | null;
 }
 
 /**

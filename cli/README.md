@@ -920,9 +920,13 @@ node --require ./cli/electron-stub.js cli/clean-step.js --project "<dir>" --dry-
 ```
 
 - `--project` is a **BookForge** project dir; its Foundry project is resolved the way
-  the app resolves it — the manifest records a KEY (`foundryProject.dir`) and
-  `<library>/foundry/projects` is where keys live. A book with no record has no Foundry
-  project, and is refused by name rather than guessed at from its folder name.
+  the app's book-level Edit in Foundry button resolves it. A book has a Foundry project
+  per version (BF-18; the manifest records KEYS, `foundryProjects[].dir`, and
+  `<library>/foundry/projects` is where keys live), so the project is the one of the
+  version the shelf would process (TTS mark, then newest Foundry export, then the sole
+  EPUB; for a book those name nothing for, such as a scanned PDF, its primary version). A book whose door names no version, or a version with no project, is refused
+  by name with the projects it does have listed — pass one with `--foundry-project` —
+  rather than guessed at from its folder name.
 - **Where it stands is where the project stands.** The step is `positionOf` the
   project's ledger, exactly as `LedgerService.standingIn` answers it in the window, and
   `canCleanFrom` is asked about it — a position the dialog would not offer the button

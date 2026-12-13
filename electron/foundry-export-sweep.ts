@@ -51,6 +51,7 @@ import type { Dirent } from 'fs';
 import * as manifestService from './manifest-service';
 import { addFoundryOutputVariant, sameFoundryExportFile } from './library-actions';
 import type { FoundryMintMetadata } from './manifest-types';
+import { foundryEntryForKey } from './foundry-version-projects';
 
 /**
  * THE KINDS THE VERSIONS PAGE HOLDS — the single list, read twice.
@@ -180,16 +181,17 @@ async function fileOneFoundryExport(
    */
   metadata: FoundryMintMetadata | undefined,
 ): Promise<string | null> {
-  // WHICH VERSION this export derives from, from the mapping the import wrote.
-  // Read here rather than remembered: the user can re-import a different version
-  // into the same Foundry project between two exports, and the parent is
-  // whatever the mapping says at the moment the file is filed. Null when the
-  // mapping records none — the row then renders at top level rather than under a
+  // WHICH VERSION this export derives from: the version THIS project was made
+  // from, by the per-version list the import wrote (BF-18) — looked up by the
+  // project's key, because a book has a project per version and an export comes
+  // back as a version of the file it was made from. Read here rather than
+  // remembered: the list can change between two exports. Null when the entry
+  // records no version — the row then renders at top level rather than under a
   // version this code picked for it.
   let parentVariantId: string | null = null;
   try {
-    const ref = await manifestService.readFoundryProjectRef(bookDir);
-    parentVariantId = ref?.sourceVariantId ?? null;
+    const entry = foundryEntryForKey(await manifestService.readFoundryProjects(bookDir), projectKey);
+    parentVariantId = entry?.sourceVariantId ?? null;
   } catch (err) {
     // The mapping is how this export got here at all, so failing to re-read it
     // is worth saying — but it costs the NESTING, not the version. The export is
@@ -300,7 +302,7 @@ export async function foundryStepForExport(
 
 /** What a sweep did, for the caller that logs it and for the tests that pin it. */
 export interface FoundrySweepResult {
-  /** Books whose tray was read at all — i.e. those with a `foundryProject` mapping. */
+  /** Trays read at all — one per (book, Foundry project) the books' lists record. */
   booksVisited: number;
   /** Files that became versions in this sweep. Zero is the normal outcome. */
   landed: number;
@@ -339,7 +341,7 @@ export interface FoundrySweepResult {
  * branch matches on, imported rather than restated, so the two can never
  * disagree about what "already landed" means.
  *
- * IT NEVER INVENTS A MAPPING. Only books with a `foundryProject` are visited; a
+ * IT NEVER INVENTS A MAPPING. Only projects a book's `foundryProjects` lists are visited; a
  * tray under a key no book claims is left entirely alone, because guessing its
  * owner is the thing `recordFoundryImportLanding` exists to avoid.
  *
@@ -396,39 +398,42 @@ export async function sweepFoundryExportTrays(
     onLoan: { variantId: string; fileName: string; path: string }[];
   }[]>();
   for (const manifest of listed.projects) {
-    const key = manifest.foundryProject?.dir;
-    if (key === undefined) continue;
-    const claim = {
-      dir: manifestService.getProjectPath(manifest.projectId),
-      projectId: manifest.projectId,
-      onLoan: manifestService.getVariants(manifest).variants
-        .filter((v) => v.foundrySource !== undefined)
-        .map((v) => ({
-          variantId: v.id,
-          fileName: v.foundrySource!.fileName,
-          path: v.path,
-        })),
-      /*
-       * BOTH SPELLINGS OF "THIS BOOK ALREADY HAS THAT FILE".
-       *
-       * `foundrySource` is an export on loan; `promotedFrom` is one the user
-       * KEPT, moved into archive/ as one of the book's own. Reading only the
-       * first is the bug Owen hit on 2026-08-19: promotion deletes
-       * `foundrySource`, so the tray file stopped matching anything, and this
-       * sweep landed it a second time into the position he had just cleared.
-       *
-       * A promoted file is the strongest possible "already landed" — the user
-       * went out of their way to say it is theirs — so it belongs in this set
-       * ahead of, not instead of, the on-loan case.
-       */
-      landed: manifestService.getVariants(manifest).variants
-        .map((v) => manifestService.foundryProvenanceOf(v))
-        .filter((src): src is NonNullable<typeof src> => !!src)
-        .map((src) => ({ projectKey: src.projectKey, fileName: src.fileName })),
-    };
-    const seen = byKey.get(key);
-    if (seen === undefined) byKey.set(key, [claim]);
-    else seen.push(claim);
+    // One claim per PROJECT the book lists — a project per version since BF-18.
+    for (const { dir: key } of manifest.foundryProjects ?? []) {
+      const claim = {
+        dir: manifestService.getProjectPath(manifest.projectId),
+        projectId: manifest.projectId,
+        // ON LOAN FROM THIS PROJECT — its key, not merely "from Foundry": a book
+        // with several projects must not have one tray withdraw another's rows.
+        onLoan: manifestService.getVariants(manifest).variants
+          .filter((v) => v.foundrySource !== undefined && v.foundrySource.projectKey === key)
+          .map((v) => ({
+            variantId: v.id,
+            fileName: v.foundrySource!.fileName,
+            path: v.path,
+          })),
+        /*
+         * BOTH SPELLINGS OF "THIS BOOK ALREADY HAS THAT FILE".
+         *
+         * `foundrySource` is an export on loan; `promotedFrom` is one the user
+         * KEPT, moved into archive/ as one of the book's own. Reading only the
+         * first is the bug Owen hit on 2026-08-19: promotion deletes
+         * `foundrySource`, so the tray file stopped matching anything, and this
+         * sweep landed it a second time into the position he had just cleared.
+         *
+         * A promoted file is the strongest possible "already landed" — the user
+         * went out of their way to say it is theirs — so it belongs in this set
+         * ahead of, not instead of, the on-loan case.
+         */
+        landed: manifestService.getVariants(manifest).variants
+          .map((v) => manifestService.foundryProvenanceOf(v))
+          .filter((src): src is NonNullable<typeof src> => !!src)
+          .map((src) => ({ projectKey: src.projectKey, fileName: src.fileName })),
+      };
+      const seen = byKey.get(key);
+      if (seen === undefined) byKey.set(key, [claim]);
+      else seen.push(claim);
+    }
   }
 
   for (const [key, books] of byKey) {

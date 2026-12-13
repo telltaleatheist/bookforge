@@ -14,7 +14,7 @@
  * What these pin, and why each one is worth a test:
  *
  *  - ADOPTION PRODUCES THE STATE `onImport` + THE SWEEP WOULD HAVE. A project, an
- *    archive variant, `foundryProject { dir, sourceVariantId }`, and every EPUB
+ *    archive variant, one `foundryProjects` entry `{ dir, sourceVariantId }`, and every EPUB
  *    already in `final/` on the versions page. That is the whole contract: an
  *    adopted book must be indistinguishable from one imported through the Foundry
  *    window, because everything downstream — the Process button, the versions
@@ -152,6 +152,14 @@ const run = (fn) => async () => {
 
 const doAdopt = (w, dir) => adopt.adoptFoundryProject(dir, w.hosted, w.onChanged);
 
+/** The book's one Foundry project entry — an adopted book has exactly one (BF-18: one per version). */
+function onlyProject(m) {
+  assert.ok(Array.isArray(m.foundryProjects) && m.foundryProjects.length === 1,
+    `expected exactly one Foundry project entry, got ${JSON.stringify(m.foundryProjects)}`);
+  assert.strictEqual(m.foundryProject, undefined, 'the retired single mapping was written');
+  return m.foundryProjects[0];
+}
+
 // ── The signature: what counts as a Foundry project ────────────────────────
 
 test('a folder with no project.json is refused, and the sentence says so', run(async (w) => {
@@ -224,14 +232,14 @@ test('a standalone project is copied in, minted as a book, and mapped', run(asyn
     ORIGINAL_BYTES);
 
   // The mapping, in the exact shape `onImport` writes.
-  assert.strictEqual(m.foundryProject.dir, 'Adopted-Book-e5836de0');
-  assert.strictEqual(m.foundryProject.sourceVariantId, `arch:${original.path}`,
+  assert.strictEqual(onlyProject(m).dir, 'Adopted-Book-e5836de0');
+  assert.strictEqual(onlyProject(m).sourceVariantId, `arch:${original.path}`,
     'the mapping names the version the project was made from');
-  assert.strictEqual(res.sourceVariantId, m.foundryProject.sourceVariantId);
+  assert.strictEqual(res.sourceVariantId, onlyProject(m).sourceVariantId);
 
   // The archive variant is what a version row is drawn from.
   const variants = manifestService.getVariants(m).variants;
-  const archived = variants.find((v) => v.id === m.foundryProject.sourceVariantId);
+  const archived = variants.find((v) => v.id === onlyProject(m).sourceVariantId);
   assert.ok(archived, 'the archive variant is present');
   assert.strictEqual(archived.kind, 'ebook');
   assert.strictEqual(archived.format, 'pdf');
@@ -303,7 +311,7 @@ test('an orphan already in the hosted root is adopted in place, not copied', run
   assert.strictEqual(res.copied, false, 'it is already where the host looks');
   assert.strictEqual(res.minted, true);
   const m = w.manifestOf(res.projectId);
-  assert.strictEqual(m.foundryProject.dir, 'Orphan-Book-aabbccdd');
+  assert.strictEqual(onlyProject(m).dir, 'Orphan-Book-aabbccdd');
   assert.deepStrictEqual(
     fs.readdirSync(w.hosted), ['Orphan-Book-aabbccdd'], 'nothing was duplicated beside it');
 }));
@@ -329,7 +337,7 @@ test("EPUBs already in final/ land as versions the moment the project is adopted
   assert.strictEqual(fs.readFileSync(path.join(res.bookDir, ...epub.path.split('/')), 'utf-8'),
     'CLEANED BYTES');
   assert.strictEqual(epub.foundrySource.projectKey, 'Adopted-Book-e5836de0');
-  assert.strictEqual(epub.foundrySource.parentVariantId, m.foundryProject.sourceVariantId,
+  assert.strictEqual(epub.foundrySource.parentVariantId, onlyProject(m).sourceVariantId,
     'an export nests under the version the project was made from');
 }));
 
@@ -366,8 +374,8 @@ test('a book already made from the same file is JOINED, not duplicated', run(asy
   assert.strictEqual(res.projectId, already.projectId);
   assert.deepStrictEqual(w.books(), [already.projectId], 'still one book');
   const m = w.manifestOf(already.projectId);
-  assert.strictEqual(m.foundryProject.dir, 'Adopted-Book-e5836de0');
-  assert.ok(m.foundryProject.sourceVariantId, 'and it names the version, not nothing');
+  assert.strictEqual(onlyProject(m).dir, 'Adopted-Book-e5836de0');
+  assert.ok(onlyProject(m).sourceVariantId, 'and it names the version, not nothing');
 }));
 
 test('adopting a TWIN does not re-point a book off the project it is joined to', run(async (w) => {
@@ -386,7 +394,7 @@ test('adopting a TWIN does not re-point a book off the project it is joined to',
   assert.ok(res.reason.includes('Real-Work-Book-e5836de0'), `names the joined project: ${res.reason}`);
   assert.ok(/nothing was adopted/i.test(res.reason), res.reason);
   const m = w.manifestOf(first.projectId);
-  assert.strictEqual(m.foundryProject.dir, 'Real-Work-Book-e5836de0', 'the mapping did not move');
+  assert.strictEqual(onlyProject(m).dir, 'Real-Work-Book-e5836de0', 'the mapping did not move');
   assert.deepStrictEqual(
     fs.readdirSync(w.hosted), ['Real-Work-Book-e5836de0'],
     'the refused twin\'s copy was rolled back');
@@ -405,7 +413,145 @@ test('the re-point IS taken when the joined project is gone — the healing case
   assert.strictEqual(res.outcome, 'adopted', res.reason);
   assert.strictEqual(res.minted, false, 'the same book, re-joined');
   assert.strictEqual(
-    w.manifestOf(first.projectId).foundryProject.dir, 'Replacement-Book-e5836de0');
+    onlyProject(w.manifestOf(first.projectId)).dir, 'Replacement-Book-e5836de0');
+}));
+
+// ── Each version has its own Foundry project (BF-18) ───────────────────────
+//
+// Owen, 2026-12-13: "i opened the pdf. it opened the pdf. then i hit open on the
+// epub. it opened the pdf again." A book had one project; Open on any other
+// version landed in the first one's. These pin the per-version list: a landing
+// records a project FOR THE VERSION whose file it imported and touches no other
+// version's, Open looks up the project of the version pressed, and an export
+// comes back as a version of the file its project was made from.
+
+/** An adopted PDF book (project `Pdf-Book-11111111`, from its archive original) plus a second, EPUB version. */
+async function bookWithTwoVersions(w) {
+  const src = makeFoundryProject(w.hosted, 'Pdf-Book-11111111');
+  const res = await doAdopt(w, src);
+  assert.strictEqual(res.outcome, 'adopted', res.reason);
+  const epubAbs = path.join(res.bookDir, 'source', 'Fixed Book.epub');
+  fs.mkdirSync(path.dirname(epubAbs), { recursive: true });
+  fs.writeFileSync(epubAbs, 'CORRECTED EPUB BYTES');
+  // As library-actions.addVariant writes it: the folded list (the archive row
+  // becomes a real record) plus the new version.
+  const saved = await manifestService.modifyManifest(res.projectId, (m) => {
+    m.variants = [...manifestService.getVariants(m).variants, {
+      id: 'v-epub', kind: 'ebook', format: 'epub', path: 'source/Fixed Book.epub',
+      metadata: { title: 'Fixed Book' }, addedAt: new Date().toISOString(),
+    }];
+  });
+  assert.ok(saved.success, saved.error);
+  const pdfVersion = res.sourceVariantId;
+  const pdfAbs = path.join(res.bookDir, ...pdfVersion.slice('arch:'.length).split('/'));
+  return { ...res, epubAbs, pdfAbs, pdfVersion };
+}
+
+/** A landing, as Foundry announces it, and what it said to the person. */
+async function land(w, key, originalPath) {
+  const refused = [];
+  const changed = [];
+  fs.mkdirSync(path.join(w.hosted, key), { recursive: true });
+  await adopt.recordFoundryImportLanding(
+    { projectDir: path.join(w.hosted, key), originalPath, kind: path.extname(originalPath).slice(1) },
+    (dir) => changed.push(dir),
+    (sentence) => refused.push(sentence));
+  return { refused, changed };
+}
+
+test('BF-18: a landing records a project for ITS version and never overwrites another', run(async (w) => {
+  const book = await bookWithTwoVersions(w);
+  const said = await land(w, 'Fixed-Book-22222222', book.epubAbs);
+  assert.deepStrictEqual(said.refused, []);
+  assert.deepStrictEqual(said.changed, [book.bookDir], 'the windows were told');
+  assert.deepStrictEqual(w.manifestOf(book.projectId).foundryProjects, [
+    { dir: 'Pdf-Book-11111111', sourceVariantId: book.pdfVersion },
+    { dir: 'Fixed-Book-22222222', sourceVariantId: 'v-epub' },
+  ], 'the PDF\'s project was overwritten, or the EPUB\'s was not recorded');
+  // Re-opening re-fires the announcement; nothing changes.
+  const again = await land(w, 'Fixed-Book-22222222', book.epubAbs);
+  assert.deepStrictEqual(again.changed, []);
+}));
+
+test('BF-18: identical bytes — a key held by another version is refused by name, nothing recorded', run(async (w) => {
+  const book = await bookWithTwoVersions(w);
+  // Foundry keys by content: the EPUB with the PDF's bytes resolves to the PDF's project.
+  const said = await land(w, 'Pdf-Book-11111111', book.epubAbs);
+  assert.strictEqual(said.refused.length, 1, 'the person was not told');
+  assert.ok(/same contents/.test(said.refused[0]), said.refused[0]);
+  assert.ok(said.refused[0].includes(book.pdfVersion), 'it names the version that holds the project');
+  assert.deepStrictEqual(said.changed, []);
+  assert.deepStrictEqual(w.manifestOf(book.projectId).foundryProjects, [
+    { dir: 'Pdf-Book-11111111', sourceVariantId: book.pdfVersion },
+  ]);
+}));
+
+test('BF-18: a project another BOOK claims is refused, not recorded twice', run(async (w) => {
+  const book = await bookWithTwoVersions(w);
+  const other = makeFoundryProject(w.hosted, 'Other-Book-33333333', { title: 'Other Book', bytes: 'OTHER' });
+  const otherRes = await doAdopt(w, other);
+  assert.strictEqual(otherRes.outcome, 'adopted', otherRes.reason);
+  const said = await land(w, 'Other-Book-33333333', book.epubAbs);
+  assert.strictEqual(said.refused.length, 1);
+  assert.ok(said.refused[0].includes(otherRes.projectId), said.refused[0]);
+  assert.strictEqual(w.manifestOf(book.projectId).foundryProjects.length, 1);
+}));
+
+test('BF-18: Open looks up the project of the version pressed', run(async (w) => {
+  const book = await bookWithTwoVersions(w);
+  // The EPUB has no project yet: the bare window, WITH its file, so Foundry imports it.
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(book.bookDir, w.hosted, book.epubAbs),
+    { door: 'bare', document: book.epubAbs, versionId: 'v-epub' });
+  // The PDF has one: deep-linked, its file NOT handed over (the Flashpoint guard,
+  // now per version — the archive file of a mapped version never mints a second project).
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(book.bookDir, w.hosted, book.pdfAbs),
+    { door: 'project', key: 'Pdf-Book-11111111', versionId: book.pdfVersion });
+
+  await land(w, 'Fixed-Book-22222222', book.epubAbs);
+  // Owen's sequence: open the PDF, then the EPUB — the EPUB opens the EPUB's project.
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(book.bookDir, w.hosted, book.pdfAbs),
+    { door: 'project', key: 'Pdf-Book-11111111', versionId: book.pdfVersion });
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(book.bookDir, w.hosted, book.epubAbs),
+    { door: 'project', key: 'Fixed-Book-22222222', versionId: 'v-epub' });
+
+  // A file inside one of the book's projects travels into that project.
+  const inside = path.join(w.hosted, 'Pdf-Book-11111111', 'archive', ORIGINAL_NAME);
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(book.bookDir, w.hosted, inside),
+    { door: 'project', key: 'Pdf-Book-11111111', document: inside, versionId: book.pdfVersion });
+
+  // The book-level door: the version the shelf would process (the sole EPUB).
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(book.bookDir, w.hosted),
+    { door: 'project', key: 'Fixed-Book-22222222', versionId: 'v-epub' });
+}));
+
+test('BF-18: the book-level door falls to the primary version for a PDF-only book', run(async (w) => {
+  const src = makeFoundryProject(w.hosted, 'Pdf-Only-44444444');
+  const res = await doAdopt(w, src);
+  assert.deepStrictEqual(await adopt.foundryOpenDecision(res.bookDir, w.hosted),
+    { door: 'project', key: 'Pdf-Only-44444444', versionId: res.sourceVariantId });
+}));
+
+test('BF-18: an export comes back as a version of the file its project was made from', run(async (w) => {
+  const book = await bookWithTwoVersions(w);
+  await land(w, 'Fixed-Book-22222222', book.epubAbs);
+  addExport(path.join(w.hosted, 'Fixed-Book-22222222'), 'Fixed Book (clean).epub', 'FROM THE EPUB');
+  addExport(path.join(w.hosted, 'Pdf-Book-11111111'), 'Pdf Book (clean).epub', 'FROM THE PDF');
+  const { sweepFoundryExportTrays } = require(path.join(REPO, 'dist', 'electron', 'foundry-export-sweep.js'));
+  const swept = await sweepFoundryExportTrays(w.hosted, 'keeper', () => {});
+  assert.strictEqual(swept.landed, 2, JSON.stringify(swept));
+  const exports = manifestService.getVariants(w.manifestOf(book.projectId)).variants.filter((v) => v.foundrySource);
+  const byKey = Object.fromEntries(exports.map((v) => [v.foundrySource.projectKey, v.foundrySource.parentVariantId]));
+  assert.deepStrictEqual(byKey, { 'Fixed-Book-22222222': 'v-epub', 'Pdf-Book-11111111': book.pdfVersion });
+
+  // An export on loan opens the project it was made in, not a new one.
+  const loan = exports.find((v) => v.foundrySource.projectKey === 'Fixed-Book-22222222');
+  assert.deepStrictEqual(
+    await adopt.foundryOpenDecision(book.bookDir, w.hosted, path.join(book.bookDir, ...loan.path.split('/'))),
+    { door: 'project', key: 'Fixed-Book-22222222', versionId: loan.id });
+
+  // One tray never withdraws another's rows: a second sweep keeps both.
+  const again = await sweepFoundryExportTrays(w.hosted, 'keeper', () => {});
+  assert.strictEqual(again.withdrawn, 0, JSON.stringify(again));
 }));
 
 // ── Discovery ──────────────────────────────────────────────────────────────
@@ -805,12 +951,12 @@ test('a book with no Foundry project is refused rather than guessed at', run(asy
   // Any book will do — this one simply has its mapping taken away.
   const bookDir = path.join(w.library, 'projects', first.projectId);
   const mf = JSON.parse(fs.readFileSync(path.join(bookDir, 'manifest.json'), 'utf-8'));
-  delete mf.foundryProject;
+  delete mf.foundryProjects;
   fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify(mf, null, 2));
 
   const res = await doReload(w, bookDir);
   assert.strictEqual(res.outcome, 'refused');
-  assert.ok(/not joined to a Foundry project/.test(res.reason), res.reason);
+  assert.ok(/has no Foundry project/.test(res.reason), res.reason);
   assert.ok(/Nothing was changed/.test(res.reason), res.reason);
 }));
 

@@ -88,10 +88,10 @@ export interface ProjectManifest {
   audiobookAnalyses?: Record<string, AudiobookAnalysisManifestEntry>;
 
   /**
-   * WHICH hosted-Foundry project is this book's, or absent — see
-   * FoundryProjectRef below. Absent is the ordinary state: no project yet.
+   * The hosted-Foundry projects of this book — one per version opened in
+   * Foundry (BF-18) — or absent when none has been. See FoundryProjectEntry.
    */
-  foundryProject?: FoundryProjectRef;
+  foundryProjects?: FoundryProjectEntry[];
 
   // `foundryExports?: FoundryExportRecord[]` was declared here from 2026-08-16
   // to 2026-08-17. Retired and deleted: an export lands as an ordinary variant
@@ -100,22 +100,22 @@ export interface ProjectManifest {
 }
 
 /**
- * The hosted Foundry project this book belongs to.
+ * ONE hosted Foundry project of a book, and the version it was made from.
  *
- * MIRRORS `FoundryProjectRef` in electron/manifest-types.ts (the writing side);
- * keep the two in step. `dir` is the project KEY — the folder name under
+ * MIRRORS `FoundryProjectEntry` in electron/manifest-types.ts (the writing
+ * side); keep the two in step. `dir` is the project KEY — the folder name under
  * `<libraryRoot>/foundry/projects/` — never a path, because a path names a
  * volume and stops being true when the library moves. Main joins it; the
  * renderer never does.
  */
-export interface FoundryProjectRef {
+export interface FoundryProjectEntry {
   dir: string;
   /**
-   * WHICH version of this book was imported into that Foundry project — the
-   * parent every export from it derives from — or absent when the import named
-   * no version of ours. Learned at first contact; never inferred later.
+   * WHICH version of this book was imported into that Foundry project — whose
+   * Open deep-links it, whose exports nest under it, whose delete takes it — or
+   * null when the import named no version of ours. Learned at first contact.
    */
-  sourceVariantId?: string;
+  sourceVariantId: string | null;
 }
 
 /**

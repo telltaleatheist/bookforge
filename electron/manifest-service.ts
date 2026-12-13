@@ -30,7 +30,7 @@ import type {
   FoundryVariantSource,
   NarrationFlags,
   TtsTarget,
-  FoundryProjectRef,
+  FoundryProjectEntry,
   AppliedPass,
   AppliedPassKind,
   LedgerEntry,
@@ -63,6 +63,13 @@ import {
   type EpubContainerKind,
 } from './epub-container';
 import { bookDigest } from './sidecar-binding';
+import {
+  foldLegacyFoundryProject,
+  requireFoundryProjectKey,
+  foundryProjectOfVersion,
+  withFoundryProjectEntry,
+  type FoundryEntryOutcome,
+} from './foundry-version-projects';
 import { withManifestFileLock } from './library-lock';
 import { discardLibraryTree, DISCARD_MARKER_NAME } from './library-trash';
 import {
@@ -542,6 +549,9 @@ export async function getManifest(projectId: string): Promise<ManifestGetResult>
     // Done on read as well as write so manifests already carrying NFD resolve now,
     // without waiting for something to write them back.
     normalizeManifestPaths(manifest);
+    // BF-18: the old single Foundry mapping becomes the per-version list here, at
+    // the one door reads come through, so nothing downstream sees the old shape.
+    foldLegacyFoundryProject(manifest);
 
     return {
       success: true,
@@ -611,6 +621,9 @@ async function saveManifestImpl(manifest: ProjectManifest): Promise<ManifestSave
     // copy before they get here, so anything still on the object at this point
     // came from a caller that has not been converted — dropped, and said so.
     stripEditorKey(manifest, 'saveManifest');
+    // And the old single Foundry mapping never reaches the file again (BF-18):
+    // folded into `foundryProjects` if a caller's object still carries it.
+    foldLegacyFoundryProject(manifest);
     manifest.modifiedAt = new Date().toISOString();
     const manifestPath = getManifestPath(manifest.projectId);
     await atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
@@ -1277,6 +1290,7 @@ async function readManifestAt(projectDir: string): Promise<ProjectManifest> {
   const manifest = JSON.parse(raw) as ProjectManifest;
   if (manifest.projectId) manifest.projectId = normalizeFsPath(manifest.projectId);
   normalizeManifestPaths(manifest);
+  foldLegacyFoundryProject(manifest);
   return manifest;
 }
 
@@ -6133,6 +6147,9 @@ export async function listProjects(filter?: { type?: ProjectType }): Promise<Man
         // sensitive, and manifests written on macOS may store projectId in NFD form
         // while the folder on disk is NFC, or vice versa).
         manifest.projectId = normalizeFsPath(entry.name);
+        // Every claim sweep (landings, adoption, the export trays) reads through
+        // this listing, so the per-version Foundry list is folded here too (BF-18).
+        foldLegacyFoundryProject(manifest);
 
         return manifest;
       } catch {
@@ -6480,88 +6497,59 @@ export async function listArchive(projectId: string): Promise<{ success: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The hosted Foundry: which project a book has
+// The hosted Foundry: which projects a book has — one per version (BF-18)
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// The record is a REFERENCE into `<libraryRoot>/foundry`, which BookForge does
+// The records are REFERENCES into `<libraryRoot>/foundry`, which BookForge does
 // not own the contents of. Nothing here copies a file, moves one, or creates a
-// directory: the mapping says which project, and Foundry remains its only
-// writer.
+// directory: an entry says which project a version has, and Foundry remains its
+// only writer. The rules over the list are electron/foundry-version-projects.ts.
 //
-// It is not defaulted. A book with no `foundryProject` has no Foundry project —
-// not "the one named after its projectId".
+// It is not defaulted. A version with no entry has no Foundry project — not
+// "the one named after its projectId", and not the book's other version's.
 //
-// The EXPORT LIST that stood beside it (`foundryExports`, `readFoundryExports`,
-// `appendFoundryExport`, `forgetFoundryExport`) was retired on 2026-08-17 and is
-// deleted here. An export is copied into the book's `output/` and minted as an
-// ordinary variant — `addFoundryOutputVariant`, electron/library-actions.ts —
-// so a version is a thing the user can narrate, promote, rename and delete,
-// which a reference into somebody else's tray never was. Records a library still
-// holds are not migrated and not read: the files they name are still in
-// Foundry's tray, and re-exporting lands each one properly as a version.
+// The EXPORT LIST that once stood beside it (`foundryExports`) was retired on
+// 2026-08-17: an export is copied into the book's `output/` and minted as an
+// ordinary variant (`addFoundryOutputVariant`, electron/library-actions.ts).
 
-/** Which hosted-Foundry project is this book's, by KEY, or null when it has none. */
-export async function readFoundryProject(projectDir: string): Promise<string | null> {
+/** Every Foundry project of this book, in the order they were recorded. Empty when it has none. */
+export async function readFoundryProjects(projectDir: string): Promise<FoundryProjectEntry[]> {
   const manifest = await readManifestAt(projectDir);
-  return manifest.foundryProject?.dir ?? null;
+  return [...(manifest.foundryProjects ?? [])];
 }
 
 /**
- * The whole mapping — the key AND the version that was imported into it — or
- * null when this book has no Foundry project.
+ * Record that Foundry project `key` was made from `sourceVariantId` (null: from
+ * no version of ours), by `withFoundryProjectEntry`'s rules, inside the
+ * manifest's own lock — so two landings for two versions of one book cannot
+ * overwrite each other's entries, and a check against the list is made against
+ * the list that is written.
  *
- * Separate from `readFoundryProject` because the two answer different questions
- * and the callers are different: the door's label needs the key, and an export
- * landing needs the source version so it can say which row it derives from.
+ * Answers what changed. A REFUSAL (`held`: the project already belongs to
+ * another version of this book) is an answer too, not a throw: nothing is
+ * written, and the caller says it to the person. Throws only when the key is not
+ * a key or the write fails.
  */
-export async function readFoundryProjectRef(projectDir: string): Promise<FoundryProjectRef | null> {
-  const manifest = await readManifestAt(projectDir);
-  return manifest.foundryProject ?? null;
-}
-
-/**
- * Record which hosted-Foundry project this book's is, and WHICH VERSION of the
- * book was imported into it.
- *
- * The KEY — the folder name under `<libraryRoot>/foundry/projects/` — and a path
- * is refused by name rather than trimmed into one: a caller holding an absolute
- * path has resolved the library root already, and storing the result is what
- * makes every record wrong the next time the library moves.
- *
- * `sourceVariantId` is the parent every export from this project derives from.
- * It is written as given, INCLUDING `null`, which erases a previously recorded
- * source: a re-import announces what the project holds now, so a stale parent
- * left behind would nest tomorrow's exports under a version they did not come
- * from. Null is stored as an absent field, which is what "we do not know" is
- * spelled as everywhere else in this manifest.
- */
-export async function setFoundryProject(
+export async function recordFoundryProject(
   projectDir: string,
   key: string,
   sourceVariantId: string | null,
-): Promise<void> {
-  const trimmed = (key || '').trim();
-  if (!trimmed) {
-    throw new Error(
-      `Cannot record a Foundry project for ${path.basename(projectDir)}: no project key was given. `
-      + 'The key is the folder name under <library>/foundry/projects/.'
-    );
-  }
-  if (trimmed !== path.basename(trimmed) || trimmed === '.' || trimmed === '..') {
-    throw new Error(
-      `"${trimmed}" is not a Foundry project key — a key is a single folder name under `
-      + '<library>/foundry/projects/, never a path. A path recorded here names a volume rather '
-      + 'than a project, and stops being true when the library moves.'
-    );
-  }
-
+): Promise<FoundryEntryOutcome> {
+  const trimmed = requireFoundryProjectKey(key, path.basename(projectDir));
   const manifest = await readManifestAt(projectDir);
   const projectId = requireLibraryProjectId(projectDir, manifest);
+  // Nothing to write is answered without a write: an announcement that repeats
+  // what the list says (every re-open re-fires it) must not churn a synced file.
+  // Asked again under the lock below, which is the answer that is written.
+  const preview = withFoundryProjectEntry(manifest.foundryProjects ?? [], trimmed, sourceVariantId);
+  if (preview.outcome.kind === 'unchanged' || preview.outcome.kind === 'held') return preview.outcome;
+  let outcome: FoundryEntryOutcome = { kind: 'unchanged' };
   const saved = await modifyManifest(projectId, (m) => {
-    m.foundryProject = {
-      dir: trimmed,
-      ...(sourceVariantId === null ? {} : { sourceVariantId }),
-    };
+    const applied = withFoundryProjectEntry(m.foundryProjects ?? [], trimmed, sourceVariantId);
+    outcome = applied.outcome;
+    if (applied.outcome.kind !== 'unchanged' && applied.outcome.kind !== 'held') {
+      m.foundryProjects = applied.entries;
+    }
   });
   if (!saved.success) {
     throw new Error(
@@ -6569,6 +6557,63 @@ export async function setFoundryProject(
       + 'Nothing was changed.'
     );
   }
+  return outcome;
+}
+
+/**
+ * Drop these projects from the book's list — the record half of deleting them,
+ * written only after Foundry has deleted the folders (or found them gone).
+ * Keys the list does not hold are nothing to drop.
+ */
+export async function forgetFoundryProjects(projectDir: string, keys: readonly string[]): Promise<void> {
+  if (keys.length === 0) return;
+  const manifest = await readManifestAt(projectDir);
+  const projectId = requireLibraryProjectId(projectDir, manifest);
+  const saved = await modifyManifest(projectId, (m) => {
+    const next = (m.foundryProjects ?? []).filter((e) => !keys.includes(e.dir));
+    if (next.length > 0) m.foundryProjects = next;
+    else delete m.foundryProjects;
+  });
+  if (!saved.success) {
+    throw new Error(
+      `Forgetting Foundry project${keys.length === 1 ? '' : 's'} ${keys.map((k) => `"${k}"`).join(', ')} `
+      + `for ${path.basename(projectDir)} failed: ${saved.error}.`);
+  }
+}
+
+/**
+ * THE BOOK-LEVEL FOUNDRY DOOR: which version Studio's "Edit in Foundry" /
+ * "Import via Foundry" button (and Reload from Foundry, and the CLI's
+ * `--project`) is about, and that version's project.
+ *
+ * A book has a project per version now (BF-18), so there is no one book-level
+ * key. The door answers for the version the SHELF would process — the Process
+ * button's own precedence (`resolveTtsTarget`: the TTS mark, then the newest
+ * Foundry export, then the sole EPUB) — and, for a book that precedence names
+ * nothing for (a scanned PDF, or several EPUBs none marked), the book's PRIMARY
+ * version as `getVariants` already derives it (the user's choice, else the
+ * original), when that is a document. Two existing rules, chained; no third.
+ *
+ * `version` is null when neither names a document; `key` is null when the named
+ * version has no project yet. Either null opens the bare window.
+ */
+export async function resolveBookFoundryDoor(projectDir: string): Promise<{
+  version: { variantId: string; title: string } | null;
+  key: string | null;
+}> {
+  const manifest = await readManifestAt(projectDir);
+  const { variants, primaryVariantId } = getVariants(manifest);
+  const target = await resolveTtsTarget(manifest);
+  const chosen = target !== null
+    ? variants.find((v) => v.id === target.variantId)
+    : variants.find((v) => v.id === primaryVariantId && v.kind === 'ebook');
+  if (chosen === undefined) return { version: null, key: null };
+  const title = target?.title
+    || (chosen.metadata?.title || '').trim()
+    || chosen.path.split('/').pop()
+    || 'this version';
+  const own = foundryProjectOfVersion(manifest.foundryProjects ?? [], chosen);
+  return { version: { variantId: chosen.id, title }, key: own?.key ?? null };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

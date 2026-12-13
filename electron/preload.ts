@@ -977,6 +977,13 @@ export interface ElectronAPI {
     saveMetadata: (projectId: string, variantId: string, meta: Record<string, unknown>, coverData?: string) => Promise<{ success: boolean; coverPath?: string; error?: string }>;
     ensureCover: (projectId: string, variantId: string) => Promise<{ success: boolean; coverPath?: string; data?: string; error?: string }>;
     delete: (projectId: string, variantId: string) => Promise<{ success: boolean; error?: string }>;
+    /** What deleting this version takes beyond its file: Foundry projects made from it, exports on loan from them (BF-18). */
+    describeDelete: (projectId: string, variantId: string) => Promise<{
+      success: boolean;
+      foundryDirs?: string[];
+      alsoVersions?: { id: string; title: string }[];
+      error?: string;
+    }>;
     setPrimary: (projectId: string, variantId: string) => Promise<{ success: boolean; error?: string }>;
     pullMetadata: (projectId: string, fromId: string, toId: string, fields: string[]) => Promise<{ success: boolean; error?: string }>;
     sendToPipeline: (projectId: string, variantId: string) => Promise<{ success: boolean; sourcePath?: string; projectDir?: string; error?: string }>;
@@ -1430,6 +1437,7 @@ export interface ElectronAPI {
       success: boolean;
       key?: string | null;
       dir?: string | null;
+      versionTitle?: string | null;
       standaloneSource?: FoundryStandaloneSource | null;
       error?: string;
     }>;
@@ -2196,7 +2204,7 @@ export interface ElectronAPI {
     }>;
     describeDelete: (projectId: string) => Promise<{
       success: boolean;
-      foundryDir?: string | null;
+      foundryDirs?: string[];
       error?: string;
     }>;
     importSource: (projectId: string, sourcePath: string, targetFilename?: string) => Promise<{
@@ -2673,6 +2681,7 @@ const electronAPI: ElectronAPI = {
     saveMetadata: (projectId: string, variantId: string, meta: Record<string, unknown>, coverData?: string) => ipcRenderer.invoke('variant:save-metadata', projectId, variantId, meta, coverData),
     ensureCover: (projectId: string, variantId: string) => ipcRenderer.invoke('variant:ensure-cover', projectId, variantId),
     delete: (projectId: string, variantId: string) => ipcRenderer.invoke('variant:delete', projectId, variantId),
+    describeDelete: (projectId: string, variantId: string) => ipcRenderer.invoke('variant:describe-delete', projectId, variantId),
     setPrimary: (projectId: string, variantId: string) => ipcRenderer.invoke('variant:set-primary', projectId, variantId),
     pullMetadata: (projectId: string, fromId: string, toId: string, fields: string[]) => ipcRenderer.invoke('variant:pull-metadata', projectId, fromId, toId, fields),
     sendToPipeline: (projectId: string, variantId: string) => ipcRenderer.invoke('variant:send-to-pipeline', projectId, variantId),
@@ -3770,10 +3779,10 @@ const electronAPI: ElectronAPI = {
       note?: string;
     }> => ipcRenderer.invoke('manifest:delete', projectId),
 
-    // What a delete takes beyond the book's own folder: its Foundry project, if any
+    // What a delete takes beyond the book's own folder: its Foundry projects, if any
     describeDelete: (projectId: string): Promise<{
       success: boolean;
-      foundryDir?: string | null;
+      foundryDirs?: string[];
       error?: string;
     }> => ipcRenderer.invoke('manifest:describe-delete', projectId),
 

@@ -1406,6 +1406,20 @@ export class ElectronService {
     if (this.isElectron) return (window as any).electron.variant.delete(projectId, variantId);
     return { success: false, error: 'Not running in Electron' };
   }
+  /**
+   * What deleting this version takes beyond its own file: the Foundry projects
+   * made from it (with their edits) and the export versions on loan from them
+   * (BF-18). For the confirmation, which must name all of it.
+   */
+  async variantDescribeDelete(projectId: string, variantId: string): Promise<{
+    success: boolean;
+    foundryDirs?: string[];
+    alsoVersions?: { id: string; title: string }[];
+    error?: string;
+  }> {
+    if (this.isElectron) return (window as any).electron.variant.describeDelete(projectId, variantId);
+    return { success: false, error: 'Not running in Electron' };
+  }
 
   /** Delete a finished audiobook output (.m4b + paired VTT) and clear it from the
    *  manifest. key='mono' for the main audiobook, else a bilingual language-pair key. */
@@ -1442,7 +1456,9 @@ export class ElectronService {
   // arrive with `absPath` already resolved by main — nothing here joins a path.
 
   /**
-   * The project KEY and its resolved directory; both null when the book has none.
+   * The project KEY and its resolved directory that the book-level Foundry door
+   * opens — the project of the version the shelf would process (BF-18: a book
+   * has a project per version) — both null when that version has none.
    *
    * `standaloneSource` is the project in standalone Foundry this book was adopted
    * from, when one is still there — what Reload from Foundry would read. Null for
@@ -1452,6 +1468,8 @@ export class ElectronService {
     success: boolean;
     key?: string | null;
     dir?: string | null;
+    /** The version the book-level door is about (the shelf's Process precedence, else the primary version), or null. */
+    versionTitle?: string | null;
     standaloneSource?: FoundryStandaloneSource | null;
     error?: string;
   }> {
@@ -3605,12 +3623,12 @@ export class ElectronService {
   }
 
   /**
-   * What deleting this project takes beyond its own folder: the folder of its
-   * Foundry project, or null when it has none (electron/book-delete.ts).
+   * What deleting this project takes beyond its own folder: the folders of its
+   * Foundry projects, one per version opened in Foundry (electron/book-delete.ts).
    */
   async manifestDescribeDelete(projectId: string): Promise<{
     success: boolean;
-    foundryDir?: string | null;
+    foundryDirs?: string[];
     error?: string;
   }> {
     if (this.isElectron && (window as any).electron.manifest) {

@@ -24,7 +24,8 @@
  * ── Why the live path moved in here ─────────────────────────────────────────
  *
  * Adoption must produce EXACTLY the state first contact produces — a book, an
- * archive variant, and `manifest.foundryProject { dir, sourceVariantId }` — and
+ * archive variant, and an entry `{ dir, sourceVariantId }` in
+ * `manifest.foundryProjects` for the version the project was made from — and
  * two functions writing that mapping is two functions that drift. So the act
  * itself is `recordFoundryProjectMapping`, written once and called by both, and
  * the difference between the doors is reduced to the one thing that genuinely
@@ -56,6 +57,8 @@ import { FOUNDRY_EXPORT_KINDS, sweepFoundryExportTrays } from './foundry-export-
 import { normalizeFsPath } from './path-utils';
 import { renameOntoDestination } from './processing-passes';
 import { samePath } from '../shared/document/same-path';
+import { foundryProjectOfVersion } from './foundry-version-projects';
+import type { ProjectManifest, ProjectVariant } from './manifest-types';
 // The wire shapes, declared in shared/ because the renderer draws them and
 // cannot import out of electron/. See the header of that file.
 import type {
@@ -279,7 +282,15 @@ export function foundryLandingKey(projectDir: string): string {
 }
 
 /**
- * Every BookForge book, with the Foundry project key it claims.
+ * Every Foundry project every BookForge book claims — ONE ROW PER PROJECT, and
+ * one row with `key: null` for a book that has none, so "which book is this file
+ * inside" still finds a book with no project yet.
+ *
+ * A book has a project per version since BF-18, so a book with three versions
+ * opened in Foundry is three rows with the same `dir`. A key appears at most
+ * once per book (`withFoundryProjectEntry`), so filtering the rows by key gives
+ * one row per CLAIMING BOOK, and two rows is two books — the corrupted-library
+ * case every caller already refuses by name.
  *
  * ONE PASS OVER THE LIBRARY PER QUESTION. `listProjects` reads each manifest
  * exactly once, concurrently — so matching a landing, listing what is adoptable,
@@ -289,54 +300,76 @@ export function foundryLandingKey(projectDir: string): string {
  * it stood before the thing being asked about.
  */
 export async function foundryProjectClaims(): Promise<
-  { dir: string; key: string | null; sourceVariantId?: string }[]
+  { dir: string; key: string | null; sourceVariantId: string | null }[]
 > {
   const listed = await manifestService.listProjects();
   if (!listed.success || !listed.projects) {
     throw new Error(
       `the library could not be listed: ${listed.error || 'no reason given'}`);
   }
-  return listed.projects.map((m) => ({
-    dir: manifestService.getProjectPath(m.projectId),
-    key: m.foundryProject?.dir ?? null,
-    // Carried so a re-import can tell "the same mapping again" from "the same
-    // project, a different source version" without a second manifest read.
-    sourceVariantId: m.foundryProject?.sourceVariantId,
-  }));
+  return listed.projects.flatMap((m): { dir: string; key: string | null; sourceVariantId: string | null }[] => {
+    const dir = manifestService.getProjectPath(m.projectId);
+    const entries = m.foundryProjects ?? [];
+    if (entries.length === 0) return [{ dir, key: null, sourceVariantId: null }];
+    return entries.map((e) => ({ dir, key: e.dir, sourceVariantId: e.sourceVariantId ?? null }));
+  });
+}
+
+/**
+ * WHICH VERSION of a book is this file — the version whose resolved path is
+ * `absPath`, or undefined when none is.
+ *
+ * ONE MATCHER for both halves of BF-18: the landing records a project for the
+ * version this answers, and `foundryOpenDecision` looks up the project of the
+ * version this answers. Two matchers would be two answers to "which version is
+ * this file", and the first time they differed an Open would mint a project the
+ * next Open could not find.
+ */
+export function versionAtPath(
+  manifest: ProjectManifest,
+  bookDir: string,
+  absPath: string,
+): ProjectVariant | undefined {
+  return manifestService.getVariants(manifest).variants.find((v) =>
+    sameResolvedPath(normalizeFsPath(path.join(bookDir, ...v.path.split('/'))), absPath));
 }
 
 /** What `recordFoundryProjectMapping` did, for the caller that reports it. */
 export interface FoundryMappingResult {
-  /** False when the manifest already said exactly this; nothing was written. */
+  /** False when nothing was written: the list already said this, or it was refused. */
   changed: boolean;
   /** The version the project was opened from, or null when none was matched. */
   sourceVariantId: string | null;
-  /** The key this book pointed at before, when the mapping MOVED. */
+  /** The project that version had before, when its mapping MOVED. */
   previousKey: string | null;
+  /**
+   * The version that already holds this project, when the record was REFUSED —
+   * two versions of the book with identical bytes, which Foundry keys as one
+   * project. Null otherwise.
+   */
+  heldBy: string | null;
 }
 
 /**
- * JOIN ONE BOOK TO ONE FOUNDRY PROJECT — the act both doors perform.
+ * JOIN ONE FOUNDRY PROJECT TO ONE VERSION OF ONE BOOK — the act both doors perform.
  *
  * By the time either caller reaches this the hard part is done: the book is
  * known, the key is known, and `originalPath` names the file that became the
  * project. What is left is the part that must not be written twice — work out
- * WHICH VERSION of the book that file is, and record the pair.
+ * WHICH VERSION of the book that file is (`versionAtPath`), and record the pair
+ * in the book's list without touching any other version's entry
+ * (`manifestService.recordFoundryProject`, under the manifest's lock).
  *
  * ── `originalPath` may be null, and null is an answer ───────────────────────
  *
  * THIS IS THE ONLY MOMENT THE SOURCE VERSION CAN BE KNOWN. Foundry names the
  * file that was imported; an export landing names a file in `final/` whose name
  * Foundry chose, with no way back to the version it came from. So the match is
- * made here, against this book's own variant list, and recorded — never inferred
- * later from an export's contents.
+ * made here and recorded — never inferred later from an export's contents.
  *
  * When the file matches no version of ours the answer is `null` and it is STORED
- * as null: a user can import a stray file into a book's Foundry project, and an
- * export from it derives from no version we hold. Such exports render at top
- * level rather than being attached to whichever version happened to sort first.
- * A caller that cannot name the original at all passes null for the same reason
- * and gets the same honest outcome.
+ * as null: a user can import a stray file into Foundry, and an export from it
+ * derives from no version we hold. Such exports render at top level.
  *
  * THROWS when the write fails. The live path catches and logs (an announcement
  * must not become an exception inside Foundry's callback); adoption lets it
@@ -349,38 +382,27 @@ export async function recordFoundryProjectMapping(
 ): Promise<FoundryMappingResult> {
   const projectId = path.basename(bookDir);
 
-  let sourceVariantId: string | null = null;
-  let previousKey: string | null = null;
-  let previousSource: string | undefined;
-
   const got = await manifestService.getManifest(projectId);
   if (!got.manifest) {
     throw new Error(
       `${projectId} could not be read (${got.error || 'no reason given'}), so it cannot be joined `
       + `to Foundry project "${key}". Nothing was changed.`);
   }
-  previousKey = got.manifest.foundryProject?.dir ?? null;
-  previousSource = got.manifest.foundryProject?.sourceVariantId;
+  const sourceVariantId = originalPath === null
+    ? null
+    : versionAtPath(got.manifest, manifestService.getProjectPath(projectId), originalPath)?.id ?? null;
 
-  if (originalPath !== null) {
-    const projectDir = manifestService.getProjectPath(projectId);
-    const match = manifestService.getVariants(got.manifest).variants.find((v) =>
-      sameResolvedPath(
-        normalizeFsPath(path.join(projectDir, ...v.path.split('/'))),
-        originalPath));
-    sourceVariantId = match?.id ?? null;
+  const outcome = await manifestService.recordFoundryProject(bookDir, key, sourceVariantId);
+  switch (outcome.kind) {
+    case 'unchanged':
+      return { changed: false, sourceVariantId, previousKey: null, heldBy: null };
+    case 'held':
+      return { changed: false, sourceVariantId, previousKey: null, heldBy: outcome.holder };
+    case 'repointed':
+      return { changed: true, sourceVariantId, previousKey: outcome.previousKey, heldBy: null };
+    default:
+      return { changed: true, sourceVariantId, previousKey: null, heldBy: null };
   }
-
-  // Nothing to write when the manifest already says exactly this about BOTH
-  // halves. The source is compared too: the same project can be re-imported from
-  // a different version of the book, and that is precisely the change the live
-  // announcement exists to record.
-  if (previousKey === key && previousSource === (sourceVariantId ?? undefined)) {
-    return { changed: false, sourceVariantId, previousKey };
-  }
-
-  await manifestService.setFoundryProject(bookDir, key, sourceVariantId);
-  return { changed: true, sourceVariantId, previousKey };
 }
 
 /** `ImportLanding`, in the spelling the mount contract publishes. */
@@ -392,34 +414,44 @@ export interface FoundryImportLandingShape {
 
 /**
  * FIRST CONTACT: an import inside the Foundry window minted a project. Learn
- * which of our books it belongs to, from the file the user opened.
+ * which of our books — and which VERSION of it — it belongs to, from the file
+ * the user opened.
  *
- * `originalPath` is the thread. The bare Import-via-Foundry window is opened
- * FROM a book of ours, the user then drops or opens that book's own file, and
- * that file lives inside its BookForge project — so a landing whose original is
- * under one of our project folders names that book and no other.
+ * `originalPath` is the thread. Open on a version with no project opens the
+ * BARE window with that version's file, Foundry imports it, and that file lives
+ * inside its BookForge project — so a landing whose original is under one of our
+ * project folders names that book and no other, and `versionAtPath` names the
+ * version.
  *
- * THE ANNOUNCEMENT IS AUTHORITATIVE, including over a mapping already recorded:
- * Foundry has just told us which project this file is, and a stored key that
- * disagrees is a stale one. That overwrite is the healing path the re-import
- * re-fire exists for, so it is taken rather than refused — loudly, because a
- * mapping CHANGING is worth a line in the log where first contact is routine.
+ * THE ANNOUNCEMENT IS AUTHORITATIVE for the version it names: a version whose
+ * file is imported again and mints a different project (its bytes changed) is
+ * re-pointed, loudly. It is NOT authoritative over ANOTHER version's project —
+ * BF-18's point — and two refusals keep it so, each said to the person
+ * (`onRefused`) because the press that caused it was theirs:
+ *
+ *  - the project already belongs to ANOTHER BOOK: a Foundry project belongs to
+ *    exactly one book, so nothing is recorded (the export matching would refuse
+ *    the doubled claim forever after);
+ *  - the project already belongs to ANOTHER VERSION of this book: the two files
+ *    are byte-identical, Foundry keyed them as one project and opened the first
+ *    version's, and nothing is recorded for the second (see
+ *    electron/foundry-version-projects.ts for why a key is never shared).
  *
  * NEVER THROWS. Foundry catches whatever this rejects with, so an import that
  * landed on disk must not become a failed job because the host mishandled the
  * news; every failure is named here rather than left to that catch.
  *
- * `onMappingChanged` is called with the book's directory when the mapping was
+ * `onMappingChanged` is called with the book's directory when an entry was
  * actually written — main.ts turns it into the `foundry-host:project-changed`
- * broadcast that flips the door's label from "Import via Foundry" to "Edit in
- * Foundry" without a reload. A callback and not a `broadcastToAllWindows`
- * import, because the announcing is the host's business and importing the window
- * list would drag Electron into a module whose whole point is that it can be run
- * without it.
+ * broadcast that flips the door's label without a reload. Callbacks and not a
+ * `broadcastToAllWindows` import, because the announcing is the host's business
+ * and importing the window list would drag Electron into a module whose whole
+ * point is that it can be run without it.
  */
 export async function recordFoundryImportLanding(
   landing: FoundryImportLandingShape,
   onMappingChanged: (bookDir: string) => void,
+  onRefused: (sentence: string) => void = () => { /* nobody to tell */ },
 ): Promise<void> {
   const key = foundryLandingKey(landing.projectDir);
   let claims: Awaited<ReturnType<typeof foundryProjectClaims>>;
@@ -445,6 +477,17 @@ export async function recordFoundryImportLanding(
     return;
   }
 
+  const otherBook = claims.find((c) => c.key === key && c.dir !== owner.dir);
+  if (otherBook !== undefined) {
+    const sentence =
+      `Foundry opened ${path.basename(landing.originalPath)} as project "${key}", which already `
+      + `belongs to ${path.basename(otherBook.dir)}. A Foundry project belongs to one book, so it `
+      + `was not recorded for ${path.basename(owner.dir)}; the two files have identical contents.`;
+    console.error(`[foundry-host] ${sentence}`);
+    onRefused(sentence);
+    return;
+  }
+
   let recorded: FoundryMappingResult;
   try {
     recorded = await recordFoundryProjectMapping(owner.dir, key, landing.originalPath);
@@ -452,19 +495,82 @@ export async function recordFoundryImportLanding(
     console.error(`[foundry-host] ${(err as Error).message}`);
     return;
   }
+  if (recorded.heldBy !== null) {
+    const sentence =
+      `${path.basename(landing.originalPath)} has exactly the same contents as version `
+      + `${recorded.heldBy} of ${path.basename(owner.dir)}, so Foundry opened that version's project `
+      + `("${key}") — it holds the same words. Nothing new was recorded; this version gets a project `
+      + 'of its own once its contents differ, or once that version is deleted.';
+    console.log(`[foundry-host] ${sentence}`);
+    onRefused(sentence);
+    return;
+  }
   if (!recorded.changed) return;
 
   const from = recorded.sourceVariantId === null
     ? 'no version of this book (exports from it land at top level)'
     : `version ${recorded.sourceVariantId}`;
-  const changing = recorded.previousKey !== null && recorded.previousKey !== key;
   console.log(
-    changing
-      ? `[foundry-host] ${path.basename(owner.dir)} now points at Foundry project "${key}" `
-        + `(it pointed at "${recorded.previousKey}"), opened from ${from}. Foundry's own `
-        + 'announcement is the authority.'
-      : `[foundry-host] ${path.basename(owner.dir)} is Foundry project "${key}", opened from ${from}.`);
+    recorded.previousKey !== null
+      ? `[foundry-host] ${from} of ${path.basename(owner.dir)} now has Foundry project "${key}" `
+        + `(it had "${recorded.previousKey}"). Foundry's own announcement is the authority.`
+      : `[foundry-host] ${path.basename(owner.dir)}: Foundry project "${key}", opened from ${from}.`);
   onMappingChanged(owner.dir);
+}
+
+/**
+ * WHERE OPEN ON A BOOK, OR ON ONE OF ITS FILES, LANDS IN FOUNDRY (BF-18).
+ *
+ * Pure decision over the manifest; main executes it (`foundry-host:open`).
+ *
+ *  - A FILE INSIDE one of this book's Foundry projects travels into that
+ *    project: Foundry adopts it into the project's own context.
+ *  - A FILE THAT IS A VERSION opens that version's project
+ *    (`foundryProjectOfVersion`: its own entry, or the project an export on loan
+ *    was made in), deep-linked WITHOUT the file — the file is outside the
+ *    project, and handing it over would import it as a stranger and mint a
+ *    second project (the Flashpoint accident, 2026-08-17). With no project yet,
+ *    the BARE window opens with the file, Foundry imports it, and the landing
+ *    records the project for that version.
+ *  - A FILE THAT IS NO VERSION (nothing on the versions page passes one today)
+ *    opens the bare window with it, and its landing records a project made from
+ *    no version.
+ *  - NO FILE is the book-level door: the version the shelf would process
+ *    (`resolveBookFoundryDoor`), its project if it has one, else the bare window
+ *    for the person to import into.
+ */
+export type FoundryOpenDecision =
+  | { door: 'project'; key: string; document?: string; versionId: string | null }
+  | { door: 'bare'; document?: string; versionId: string | null };
+
+export async function foundryOpenDecision(
+  bookDir: string,
+  hostedProjectsRoot: string,
+  document?: string,
+): Promise<FoundryOpenDecision> {
+  const projectId = path.basename(bookDir);
+  if (document === undefined) {
+    const door = await manifestService.resolveBookFoundryDoor(bookDir);
+    const versionId = door.version?.variantId ?? null;
+    return door.key === null ? { door: 'bare', versionId } : { door: 'project', key: door.key, versionId };
+  }
+  const got = await manifestService.getManifest(projectId);
+  if (!got.manifest) {
+    throw new Error(
+      `${projectId} could not be read (${got.error || 'no reason given'}), so which Foundry project `
+      + `${path.basename(document)} belongs to is unknown. Nothing was opened.`);
+  }
+  const entries = got.manifest.foundryProjects ?? [];
+  const inside = entries.find((e) => isInside(path.join(hostedProjectsRoot, e.dir), document));
+  if (inside !== undefined) {
+    return { door: 'project', key: inside.dir, document, versionId: inside.sourceVariantId ?? null };
+  }
+  const version = versionAtPath(got.manifest, manifestService.getProjectPath(projectId), document);
+  if (version === undefined) return { door: 'bare', document, versionId: null };
+  const own = foundryProjectOfVersion(entries, version);
+  return own === null
+    ? { door: 'bare', document, versionId: version.id }
+    : { door: 'project', key: own.key, versionId: version.id };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -741,7 +847,7 @@ export async function standaloneFoundryProjectsRoot(
  *
  * ── The filter ──────────────────────────────────────────────────────────────
  *
- * A project is adoptable when NO book's `manifest.foundryProject.dir` equals its
+ * A project is adoptable when NO book's `manifest.foundryProjects` lists its
  * key. That is the same one-to-one the export sweep and the live landing both
  * work from — a project belongs to exactly one book — read here in the same one
  * pass over the library.
@@ -956,7 +1062,7 @@ export async function adoptFoundryProject(
     throw err;
   }
   // THE FOLDER'S NAME, not the catalogue's key: a mapping records a basename
-  // (`setFoundryProject` refuses anything else), and the hosted copy is made
+  // (`recordFoundryProject` refuses anything else), and the hosted copy is made
   // under the name the source folder has.
   const key = signature.folder;
 
@@ -1135,16 +1241,24 @@ export async function adoptFoundryProject(
 
   // ── 5. Join them ────────────────────────────────────────────────────────
   //
-  // NOT if the book is already joined to a DIFFERENT project that still
-  // exists. Two projects made from the same file mint the same book, so an
-  // adopt of the second lands here with `imported.duplicate` — and writing the
-  // new key would re-point the book away from a project that may hold the
-  // user's work, silently, in an act the user read as "import". That is how
-  // the Flashpoint accident became permanent (2026-08-17): adopting an empty
-  // twin re-pointed the book off the project with the real ledger. A previous
-  // project that is GONE is the healing case, and the re-point is taken.
-  if (!minted) {
-    const previousKey = await manifestService.readFoundryProject(bookDir);
+  // NOT if the version this project was made from already has a DIFFERENT
+  // project that still exists. Two projects made from the same file mint the
+  // same book, so an adopt of the second lands here with `imported.duplicate` —
+  // and writing the new key would re-point that version away from a project that
+  // may hold the user's work, silently, in an act the user read as "import".
+  // That is how the Flashpoint accident became permanent (2026-08-17): adopting
+  // an empty twin re-pointed the book off the project with the real ledger. A
+  // previous project that is GONE is the healing case, and the re-point is
+  // taken. Since BF-18 a book has a project per version, so the question is
+  // asked of the one version this project's original is — another version's
+  // project is no reason to refuse.
+  if (!minted && originalInBook !== null) {
+    const got = await manifestService.getManifest(projectId);
+    const version = got.manifest ? versionAtPath(got.manifest, bookDir, originalInBook) : undefined;
+    const previous = got.manifest && version !== undefined
+      ? foundryProjectOfVersion(got.manifest.foundryProjects ?? [], version)
+      : null;
+    const previousKey = previous === null || previous.onLoan ? null : previous.key;
     if (previousKey !== null && previousKey !== key) {
       let previousExists = false;
       try {
@@ -1154,11 +1268,11 @@ export async function adoptFoundryProject(
         if (copied) await rollBack(hostedDir);
         return {
           outcome: 'refused',
-          reason: `${projectId} is already joined to Foundry project "${previousKey}", which is `
-            + `still in this library's Foundry folder. Adopting "${key}" would re-point the book `
-            + 'away from that project and whatever work is in it, so nothing was adopted. If '
-            + `"${key}" is the project you mean, delete the book (or the old project folder) `
-            + 'first, then adopt again.',
+          reason: `${projectId} is already joined to Foundry project "${previousKey}" for that `
+            + `file, and it is still in this library's Foundry folder. Adopting "${key}" would `
+            + 're-point that version away from that project and whatever work is in it, so nothing '
+            + `was adopted. If "${key}" is the project you mean, delete the version (or the old `
+            + 'project folder) first, then adopt again.',
         };
       }
     }
@@ -1173,6 +1287,17 @@ export async function adoptFoundryProject(
       reason: `${projectId} was ${minted ? 'created from' : 'matched to'} “${signature.title}”, `
         + `but it could not be recorded as Foundry project "${key}": ${(err as Error).message}. `
         + 'The book is in your library; press Adopt again to finish joining it.',
+    };
+  }
+  if (mapping.heldBy !== null) {
+    // Another version of this book, byte-identical, already holds the project.
+    // The claims read above would have answered `already-mapped`; reaching here
+    // means the list changed under this adoption, and it says so rather than
+    // claiming a join that did not happen.
+    return {
+      outcome: 'refused',
+      reason: `Foundry project "${key}" already belongs to version ${mapping.heldBy} of `
+        + `${projectId}, which has the same contents. Nothing new was recorded.`,
     };
   }
   if (mapping.changed) onProjectChanged(bookDir);
@@ -1730,7 +1855,9 @@ export async function findStandaloneSource(
  * IT DOES NOT RE-IMPORT THE BOOK. The book’s own `archive/` original is what it
  * was made from and is immutable; re-minting it would mean a second book or a
  * rewritten one, and neither is what "reload" means. It does not write the
- * mapping either — the mapping is why this call is possible at all.
+ * mapping either — the mapping is why this call is possible at all. The project
+ * is the book-level door's (`resolveBookFoundryDoor`): the version the shelf
+ * would process, and that version's project.
  *
  * IT NEVER OVERWRITES NEWER HOSTED WORK. `refreshHostedCopy` declines when the
  * copy is ahead of the original, and that decline is reported as its own
@@ -1746,9 +1873,12 @@ export async function refreshAdoptedProject(
 ): Promise<FoundryRefreshResult> {
   const book = path.basename(bookDir);
 
+  // WHICH project: the one the book-level door opens (BF-18 — a book has a
+  // project per version, and Studio draws this button beside that door, from the
+  // same answer), so Reload refreshes exactly what "Edit in Foundry" opens.
   let key: string | null;
   try {
-    key = await manifestService.readFoundryProject(bookDir);
+    key = (await manifestService.resolveBookFoundryDoor(bookDir)).key;
   } catch (err) {
     return {
       outcome: 'refused',
@@ -1759,8 +1889,8 @@ export async function refreshAdoptedProject(
   if (key === null) {
     return {
       outcome: 'refused',
-      reason: `${book} is not joined to a Foundry project, so there is nothing to reload it from. `
-        + 'Nothing was changed.',
+      reason: `${book} has no Foundry project for the version its Edit in Foundry button opens, `
+        + 'so there is nothing to reload it from. Nothing was changed.',
     };
   }
 

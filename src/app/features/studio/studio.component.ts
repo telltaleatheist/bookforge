@@ -1615,14 +1615,22 @@ export class StudioComponent implements OnInit, OnDestroy {
 
   // ── The door to Foundry ───────────────────────────────────────────────────
   //
-  // Which hosted-Foundry project this book has, read from its manifest. Null is
-  // the ordinary state — no project yet — and it is what makes the button's
-  // label honest per book instead of a single word for the whole library.
+  // Which hosted-Foundry project this book's door opens, read from its manifest.
+  // A book has a project PER VERSION since BF-18, so the door is about the
+  // version the shelf would process (main's `resolveBookFoundryDoor`: the TTS
+  // mark, then the newest Foundry export, then the sole EPUB — and for a book
+  // those name nothing for, its primary version) and this is that version's
+  // project. Null is the ordinary state — no project yet, or no such
+  // version — and it is what makes the button's label honest per book instead
+  // of a single word for the whole library. Each version's own Open button, on
+  // the versions page, opens that version's project.
   //
   // Read here rather than inferred from anything on screen: the mapping is a
   // manifest record, and the only thing that can answer "has this book been into
   // Foundry" is the manifest.
   readonly foundryProjectKey = signal<string | null>(null);
+  /** The version the door is about — its title, for the tooltip — or null when the shelf names none. */
+  readonly foundryDoorVersionTitle = signal<string | null>(null);
   /**
    * Bumped when main says a mapping changed, to make the effect below re-read.
    *
@@ -1636,7 +1644,7 @@ export class StudioComponent implements OnInit, OnDestroy {
   private readonly foundryProjectEffect = effect(() => {
     const dir = this.selectedItem()?.projectDir ?? '';
     this.foundryMappingTrigger();
-    if (!dir) { this.foundryProjectKey.set(null); return; }
+    if (!dir) { this.foundryProjectKey.set(null); this.foundryDoorVersionTitle.set(null); return; }
     void this.electronService.foundryHostProject(dir).then(res => {
       // Drop a stale read: the selection can move while this is in flight, and a
       // late answer would label THIS book's button with THAT book's mapping.
@@ -1647,10 +1655,12 @@ export class StudioComponent implements OnInit, OnDestroy {
         // handles; the reason belongs in the log rather than in a label.
         console.error('[studio] Could not read the Foundry project mapping:', res.error);
         this.foundryProjectKey.set(null);
+        this.foundryDoorVersionTitle.set(null);
         this.foundryStandaloneSource.set(null);
         return;
       }
       this.foundryProjectKey.set(res.key ?? null);
+      this.foundryDoorVersionTitle.set(res.versionTitle ?? null);
       this.foundryStandaloneSource.set(res.standaloneSource ?? null);
     });
   }, { allowSignalWrites: true });
@@ -1662,10 +1672,18 @@ export class StudioComponent implements OnInit, OnDestroy {
   readonly foundryButtonLabel = computed(() =>
     this.foundryProjectKey() === null ? 'Import via Foundry' : 'Edit in Foundry');
 
-  readonly foundryButtonTitle = computed(() =>
-    this.foundryProjectKey() === null
-      ? 'Import this book into Foundry'
-      : "Edit this book's text in Foundry");
+  readonly foundryButtonTitle = computed(() => {
+    const version = this.foundryDoorVersionTitle();
+    if (this.foundryProjectKey() !== null) {
+      return `Edit “${version ?? 'this book'}” in its Foundry project. Each version's own Open, `
+        + 'on the versions page, opens that version\'s project.';
+    }
+    return version === null
+      ? 'Import a file of this book into Foundry. Each version\'s own Open, on the versions page, '
+        + 'opens (or makes) that version\'s project.'
+      : `“${version}” has no Foundry project yet: open the Foundry window to import it. Each `
+        + 'version\'s own Open, on the versions page, opens (or makes) that version\'s project.';
+  });
 
   /**
    * The STANDALONE Foundry project this book was adopted from, if there still is
@@ -1963,6 +1981,9 @@ export class StudioComponent implements OnInit, OnDestroy {
     // Edit in Foundry, went to the shelf, and exported from the Foundry window).
     this.unwatchFoundryVersions = this.electronService.onFoundryVersionsChanged(() => {
       void this.studioService.loadBooks();
+      // The book-level Foundry door follows the shelf's Process precedence, whose
+      // second rung is the newest export (BF-18), so a landing can move it too.
+      this.foundryMappingTrigger.update(v => v + 1);
     });
   }
 
@@ -2148,6 +2169,9 @@ export class StudioComponent implements OnInit, OnDestroy {
     if (id) {
       await this.studioService.reloadItem(id);
     }
+    // A version deleted (and its Foundry project with it), marked for TTS, or
+    // added can move the book-level Foundry door (BF-18), so it re-reads.
+    this.foundryMappingTrigger.update(v => v + 1);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -2253,7 +2277,7 @@ export class StudioComponent implements OnInit, OnDestroy {
     // made in the Foundry window in its Foundry project, and the delete takes that
     // folder too (electron/book-delete.ts), so the warning names it.
     const described = await Promise.all(ids.map(id => this.studioService.describeDelete(id)));
-    const foundryDirs = described.map(d => d.foundryDir).filter((d): d is string => d !== null);
+    const foundryDirs = described.flatMap(d => d.foundryDirs);
     const foundryLines = foundryDirs.length === 0 ? [] : [
       '',
       foundryDirs.length === 1

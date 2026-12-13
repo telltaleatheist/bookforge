@@ -2396,18 +2396,54 @@ export class StudioVersionsComponent {
   }
 
   async remove(v: ProjectVariant): Promise<void> {
+    const pid = this.projectId();
+    if (!pid) return;
     const label = this.variantTitle(v);
     const warnFile = v.kind === 'audiobook'
       ? ' Its audiobook file will be deleted.'
       : ' Its file will be deleted.';
+    // A version opened in Foundry has its own Foundry project, and the delete
+    // takes it — with every edit made there — and the exports on loan from it,
+    // whose files live in that project (BF-18). The confirmation names all of it
+    // rather than promising less than the delete does.
+    const described = await this.electron.variantDescribeDelete(pid, v.id);
+    if (!described.success) {
+      await this.electron.showMessageDialog({
+        title: 'Could not delete this version',
+        message: described.error || 'What deleting this version takes with it could not be read. Nothing was deleted.',
+        type: 'error',
+      });
+      return;
+    }
+    const foundryDirs = described.foundryDirs ?? [];
+    const alsoVersions = described.alsoVersions ?? [];
+    const NAMED = 8;
+    const detailLines: string[] = [];
+    if (foundryDirs.length > 0) {
+      detailLines.push(
+        foundryDirs.length === 1
+          ? 'Its Foundry project goes too, with every edit made to this version in the Foundry window:'
+          : `${foundryDirs.length} Foundry projects go too, with every edit made in the Foundry window:`,
+        ...foundryDirs.slice(0, NAMED).map(d => `  • ${d}`),
+      );
+    }
+    if (alsoVersions.length > 0) {
+      if (detailLines.length > 0) detailLines.push('');
+      detailLines.push(
+        alsoVersions.length === 1
+          ? 'One version exported from that project goes with it, because its file lives there:'
+          : `${alsoVersions.length} versions exported from that project go with it, because their files live there:`,
+        ...alsoVersions.slice(0, NAMED).map(a => `  • ${a.title}`),
+        ...(alsoVersions.length > NAMED ? [`  • …and ${alsoVersions.length - NAMED} more`] : []),
+      );
+    }
     const { confirmed } = await this.electron.showConfirmDialog({
       title: 'Delete version',
       message: `Delete the "${label}" version of this book?` + warnFile + ' This cannot be undone.',
+      ...(detailLines.length > 0 ? { detail: detailLines.join('\n') } : {}),
       confirmLabel: 'Delete', cancelLabel: 'Cancel', type: 'warning',
     });
     if (!confirmed) return;
-    const pid = this.projectId();
-    if (!pid) return;
     const res = await this.electron.variantDelete(pid, v.id);
     if (res.success) {
       if (this.openId() === v.id) this.openId.set(null);

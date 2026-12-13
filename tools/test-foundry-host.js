@@ -10,11 +10,14 @@
  * own the contents of, and it is worded so it survives the library moving to
  * another drive. That is what these tests pin:
  *
- *  - `setFoundryProject` stores a KEY. A path — absolute or nested — is refused
+ *  - `recordFoundryProject` stores a KEY per VERSION (BF-18: each version of a
+ *    book has its own Foundry project). A path — absolute or nested — is refused
  *    by name rather than trimmed into one, because a stored path names a volume
- *    and every one of them is wrong after a move. It also stores WHICH VERSION
- *    was imported, which is the parent every export from that project nests
- *    under, and it stores `null` as an absent field rather than a hole.
+ *    and every one of them is wrong after a move. Recording one version's
+ *    project never touches another's; a key already held by another version
+ *    (identical bytes) is refused and nothing is written.
+ *  - THE MIGRATION: the old single `foundryProject` folds into the list on read,
+ *    and the first write drops it from disk.
  *
  * The EXPORT LIST that stood beside it (`appendFoundryExport`,
  * `forgetFoundryExport`, `readFoundryExports`) was retired on 2026-08-17 and
@@ -72,65 +75,128 @@ const run = (fn, over) => async () => {
   try { await fn(p); } finally { p.cleanup(); }
 };
 
-// ── The project mapping ─────────────────────────────────────────────────────
+// ── The per-version project list (BF-18) ───────────────────────────────────
 
-test('a project with no mapping has no Foundry project — null, not a refusal', run(async (p) => {
-  assert.strictEqual(await manifestService.readFoundryProject(p.projectDir), null);
+test('a project with no list has no Foundry projects — empty, not a refusal', run(async (p) => {
+  assert.deepStrictEqual(await manifestService.readFoundryProjects(p.projectDir), []);
 }));
 
-test('the mapping round-trips as a KEY, with no source version', run(async (p) => {
-  await manifestService.setFoundryProject(p.projectDir, 'test-book', null);
-  assert.strictEqual(await manifestService.readFoundryProject(p.projectDir), 'test-book');
-  assert.deepStrictEqual(p.read().foundryProject, { dir: 'test-book' },
-    'a null source version is an ABSENT field, not a stored null');
+test('a project round-trips as a KEY, with a null source version', run(async (p) => {
+  const outcome = await manifestService.recordFoundryProject(p.projectDir, 'test-book', null);
+  assert.deepStrictEqual(outcome, { kind: 'added' });
+  assert.deepStrictEqual(p.read().foundryProjects, [{ dir: 'test-book', sourceVariantId: null }]);
 }));
 
-test('the mapping remembers WHICH version was imported', run(async (p) => {
-  await manifestService.setFoundryProject(p.projectDir, 'test-book', 'var-1');
-  const ref = await manifestService.readFoundryProjectRef(p.projectDir);
-  assert.deepStrictEqual(ref, { dir: 'test-book', sourceVariantId: 'var-1' });
+test('two versions get two projects, and recording one never overwrites the other', run(async (p) => {
+  await manifestService.recordFoundryProject(p.projectDir, 'book-pdf-aaaa', 'arch:archive/book.pdf');
+  await manifestService.recordFoundryProject(p.projectDir, 'book-epub-bbbb', 'var-epub');
+  assert.deepStrictEqual(await manifestService.readFoundryProjects(p.projectDir), [
+    { dir: 'book-pdf-aaaa', sourceVariantId: 'arch:archive/book.pdf' },
+    { dir: 'book-epub-bbbb', sourceVariantId: 'var-epub' },
+  ]);
+  // The same announcement again is nothing to write.
+  assert.deepStrictEqual(
+    await manifestService.recordFoundryProject(p.projectDir, 'book-epub-bbbb', 'var-epub'), { kind: 'unchanged' });
 }));
 
-test('re-importing from a different version REPLACES the source, never merges', run(async (p) => {
-  await manifestService.setFoundryProject(p.projectDir, 'test-book', 'var-1');
-  await manifestService.setFoundryProject(p.projectDir, 'test-book', 'var-2');
-  const ref = await manifestService.readFoundryProjectRef(p.projectDir);
-  assert.strictEqual(ref.sourceVariantId, 'var-2');
-  // The whole point: a stale parent would nest tomorrow's exports under a
-  // version they did not come from.
-  await manifestService.setFoundryProject(p.projectDir, 'test-book', null);
-  const cleared = await manifestService.readFoundryProjectRef(p.projectDir);
-  assert.strictEqual(cleared.sourceVariantId, undefined,
-    'a re-import that names no version of ours erases the old source');
+test('a version re-imported as a DIFFERENT project is re-pointed; other versions stay', run(async (p) => {
+  await manifestService.recordFoundryProject(p.projectDir, 'book-pdf-aaaa', 'v-pdf');
+  await manifestService.recordFoundryProject(p.projectDir, 'book-epub-bbbb', 'v-epub');
+  const outcome = await manifestService.recordFoundryProject(p.projectDir, 'book-epub-cccc', 'v-epub');
+  assert.deepStrictEqual(outcome, { kind: 'repointed', previousKey: 'book-epub-bbbb' });
+  assert.deepStrictEqual(await manifestService.readFoundryProjects(p.projectDir), [
+    { dir: 'book-pdf-aaaa', sourceVariantId: 'v-pdf' },
+    { dir: 'book-epub-cccc', sourceVariantId: 'v-epub' },
+  ]);
 }));
 
-test('a project with no mapping has no ref at all', run(async (p) => {
-  assert.strictEqual(await manifestService.readFoundryProjectRef(p.projectDir), null);
+test('a key held by ANOTHER version (identical bytes) is refused and nothing is written', run(async (p) => {
+  await manifestService.recordFoundryProject(p.projectDir, 'same-bytes-dddd', 'v-original');
+  const before = fs.readFileSync(path.join(p.projectDir, 'manifest.json'), 'utf-8');
+  const outcome = await manifestService.recordFoundryProject(p.projectDir, 'same-bytes-dddd', 'v-copy');
+  assert.deepStrictEqual(outcome, { kind: 'held', holder: 'v-original' });
+  assert.strictEqual(fs.readFileSync(path.join(p.projectDir, 'manifest.json'), 'utf-8'), before,
+    'a refused record wrote the manifest');
+}));
+
+test('a project made from no version is NAMED when a version is found to be its file', run(async (p) => {
+  await manifestService.recordFoundryProject(p.projectDir, 'stray-eeee', null);
+  assert.deepStrictEqual(
+    await manifestService.recordFoundryProject(p.projectDir, 'stray-eeee', 'v-1'), { kind: 'named' });
+  assert.deepStrictEqual(p.read().foundryProjects, [{ dir: 'stray-eeee', sourceVariantId: 'v-1' }]);
+}));
+
+test('forgetting a project drops only its entry', run(async (p) => {
+  await manifestService.recordFoundryProject(p.projectDir, 'a-1111', 'v-a');
+  await manifestService.recordFoundryProject(p.projectDir, 'b-2222', 'v-b');
+  await manifestService.forgetFoundryProjects(p.projectDir, ['a-1111']);
+  assert.deepStrictEqual(p.read().foundryProjects, [{ dir: 'b-2222', sourceVariantId: 'v-b' }]);
+  await manifestService.forgetFoundryProjects(p.projectDir, ['b-2222']);
+  assert.strictEqual(p.read().foundryProjects, undefined, 'an empty list is no list');
 }));
 
 test('an absolute path is refused by name and nothing is written', run(async (p) => {
   await assert.rejects(
-    () => manifestService.setFoundryProject(p.projectDir, path.join(p.library, 'foundry', 'projects', 'x'), null),
+    () => manifestService.recordFoundryProject(p.projectDir, path.join(p.library, 'foundry', 'projects', 'x'), null),
     /not a Foundry project key/);
-  assert.strictEqual(p.read().foundryProject, undefined);
+  assert.strictEqual(p.read().foundryProjects, undefined);
 }));
 
 test('a nested path is refused too — a key is one folder name', run(async (p) => {
   await assert.rejects(
-    () => manifestService.setFoundryProject(p.projectDir, 'projects/test-book', null),
+    () => manifestService.recordFoundryProject(p.projectDir, 'projects/test-book', null),
     /not a Foundry project key/);
 }));
 
 test('an empty key is refused', run(async (p) => {
-  await assert.rejects(() => manifestService.setFoundryProject(p.projectDir, '   ', null), /no project key/);
+  await assert.rejects(() => manifestService.recordFoundryProject(p.projectDir, '   ', null), /no project key/);
+}));
+
+// ── The migration: the old single mapping becomes the list ─────────────────
+
+test('the old single foundryProject reads as a one-entry list', run(async (p) => {
+  assert.deepStrictEqual(await manifestService.readFoundryProjects(p.projectDir), [
+    { dir: 'old-book-ffff', sourceVariantId: 'v-old' },
+  ]);
+  const got = await manifestService.getManifest(PROJECT_ID);
+  assert.strictEqual(got.manifest.foundryProject, undefined, 'the old key is still visible to readers');
+  assert.deepStrictEqual(got.manifest.foundryProjects, [{ dir: 'old-book-ffff', sourceVariantId: 'v-old' }]);
+  const listed = await manifestService.listProjects();
+  assert.deepStrictEqual(listed.projects[0].foundryProjects, [{ dir: 'old-book-ffff', sourceVariantId: 'v-old' }]);
+  assert.strictEqual(listed.projects[0].foundryProject, undefined);
+}, { foundryProject: { dir: 'old-book-ffff', sourceVariantId: 'v-old' } }));
+
+test('an old mapping with no source version folds to a null-source entry', run(async (p) => {
+  assert.deepStrictEqual(await manifestService.readFoundryProjects(p.projectDir), [
+    { dir: 'old-book-ffff', sourceVariantId: null },
+  ]);
+}, { foundryProject: { dir: 'old-book-ffff' } }));
+
+test('the first write converts the file on disk, once, and the old key is gone', run(async (p) => {
+  await manifestService.recordFoundryProject(p.projectDir, 'new-epub-9999', 'v-new');
+  const onDisk = p.read();
+  assert.strictEqual('foundryProject' in onDisk, false, 'the old key survived a write');
+  assert.deepStrictEqual(onDisk.foundryProjects, [
+    { dir: 'old-book-ffff', sourceVariantId: 'v-old' },
+    { dir: 'new-epub-9999', sourceVariantId: 'v-new' },
+  ]);
+}, { foundryProject: { dir: 'old-book-ffff', sourceVariantId: 'v-old' } }));
+
+test('an old record written beside a list (a synced older build) folds in by the same rules', run(async (p) => {
+  assert.deepStrictEqual(await manifestService.readFoundryProjects(p.projectDir), [
+    { dir: 'pdf-1111', sourceVariantId: 'v-pdf' },
+    { dir: 'epub-2222', sourceVariantId: 'v-epub' },
+  ]);
+}, {
+  foundryProjects: [{ dir: 'pdf-1111', sourceVariantId: 'v-pdf' }],
+  foundryProject: { dir: 'epub-2222', sourceVariantId: 'v-epub' },
 }));
 
 // ── Legacy safety ───────────────────────────────────────────────────────────
 
 test('the record is not written to a project that never asked for one', run(async (p) => {
-  await manifestService.readFoundryProject(p.projectDir);
-  await manifestService.readFoundryProjectRef(p.projectDir);
-  assert.strictEqual(p.read().foundryProject, undefined, 'reading must not mint a mapping');
+  await manifestService.readFoundryProjects(p.projectDir);
+  assert.strictEqual(p.read().foundryProjects, undefined, 'reading must not mint a mapping');
 }));
 
 (async () => {

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * Keeper: deleting a book deletes its Foundry project, Foundry first, and forgets
- * what was cached about both (2026-11-08).
+ * what was cached about both (2026-11-08). Since BF-18 (2026-12-13) a book has a
+ * Foundry project per version: a book delete takes all of them, and a version
+ * delete takes the project made from that version and the exports on loan from it.
  *
  *   npx tsc -p tsconfig.electron.json && node tools/test-book-delete.js
  *
@@ -80,29 +82,37 @@ bookDelete.setBookDeleteDoors({
   forgetDurationsUnder: (dirs) => { durationsForgotten.push(...dirs); bookshelfServer.forgetDurationsUnder(dirs); },
 });
 
-/** A book, and when `key` is given its Foundry project, laid out as an import leaves them. */
-function makeBook(id, key, { manifest = true } = {}) {
+/** A Foundry project folder on disk, in the shape Foundry's own delete gate admits. */
+function makeFoundryProject(key, id) {
+  const foundryDir = path.join(foundryRoot, 'projects', key);
+  fs.mkdirSync(path.join(foundryDir, 'archive'), { recursive: true });
+  fs.mkdirSync(path.join(foundryDir, 'working'), { recursive: true });
+  fs.writeFileSync(path.join(foundryDir, 'archive', 'scan.pdf'), '%PDF-1.4');
+  fs.writeFileSync(path.join(foundryDir, 'working', 'scan.pdf'), '%PDF-1.4');
+  fs.writeFileSync(path.join(foundryDir, 'project.json'), JSON.stringify({
+    version: 2, key, title: id, stem: 'scan', createdAt: 1,
+    archive: { file: 'scan.pdf', kind: 'pdf', contentKey: key.slice(-8) },
+    documents: [], working: { files: [] },
+  }));
+  return foundryDir;
+}
+
+/**
+ * A book, and when `key` is given its Foundry project, laid out as an import leaves them.
+ * `legacy` writes the mapping in the retired single-`foundryProject` shape, which the
+ * manifest service folds into the per-version list on read (BF-18).
+ */
+function makeBook(id, key, { manifest = true, legacy = false } = {}) {
   const bookDir = path.join(library, 'projects', id);
   fs.mkdirSync(path.join(bookDir, 'output'), { recursive: true });
   fs.writeFileSync(path.join(bookDir, 'output', `${id}.m4b`), 'audio');
   if (manifest) {
     const record = { version: 2, projectId: id, projectType: 'book', metadata: { title: id }, variants: [] };
-    if (key) record.foundryProject = { dir: key, sourceVariantId: 'v1' };
+    if (key && legacy) record.foundryProject = { dir: key, sourceVariantId: 'v1' };
+    else if (key) record.foundryProjects = [{ dir: key, sourceVariantId: 'v1' }];
     fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify(record));
   }
-  let foundryDir = null;
-  if (key) {
-    foundryDir = path.join(foundryRoot, 'projects', key);
-    fs.mkdirSync(path.join(foundryDir, 'archive'), { recursive: true });
-    fs.mkdirSync(path.join(foundryDir, 'working'), { recursive: true });
-    fs.writeFileSync(path.join(foundryDir, 'archive', 'scan.pdf'), '%PDF-1.4');
-    fs.writeFileSync(path.join(foundryDir, 'working', 'scan.pdf'), '%PDF-1.4');
-    fs.writeFileSync(path.join(foundryDir, 'project.json'), JSON.stringify({
-      version: 2, key, title: id, stem: 'scan', createdAt: 1,
-      archive: { file: 'scan.pdf', kind: 'pdf', contentKey: key.slice(-8) },
-      documents: [], working: { files: [] },
-    }));
-  }
+  const foundryDir = key ? makeFoundryProject(key, id) : null;
   return { bookDir, foundryDir, m4b: path.join(bookDir, 'output', `${id}.m4b`) };
 }
 
@@ -124,7 +134,7 @@ test('a Foundry-backed book: its Foundry project goes first, the book follows, b
   cacheAbout(kept.m4b);
   foundryCalls = []; durationsForgotten = [];
 
-  assert.deepStrictEqual(await bookDelete.describeBookDelete('Damaged Scan'), { foundryDir: book.foundryDir });
+  assert.deepStrictEqual(await bookDelete.describeBookDelete('Damaged Scan'), { foundryDirs: [book.foundryDir] });
   const result = await bookDelete.deleteBook('Damaged Scan');
   assert.strictEqual(result.success, true, result.error);
   assert.deepStrictEqual(foundryCalls, [book.foundryDir]);
@@ -164,7 +174,7 @@ test('Foundry refuses: nothing is deleted, and the person reads Foundry\'s sente
 test('a book with no Foundry project is deleted without asking Foundry', async () => {
   const book = makeBook('Plain Book', null);
   foundryCalls = [];
-  assert.deepStrictEqual(await bookDelete.describeBookDelete('Plain Book'), { foundryDir: null });
+  assert.deepStrictEqual(await bookDelete.describeBookDelete('Plain Book'), { foundryDirs: [] });
   const result = await bookDelete.deleteBook('Plain Book');
   assert.strictEqual(result.success, true, result.error);
   assert.deepStrictEqual(foundryCalls, []);
@@ -175,7 +185,7 @@ test('a Foundry project that is already gone does not stop the book delete', asy
   const book = makeBook('Half Gone', 'half-gone-9999abcd');
   fs.rmSync(book.foundryDir, { recursive: true, force: true });
   foundryCalls = [];
-  assert.deepStrictEqual(await bookDelete.describeBookDelete('Half Gone'), { foundryDir: null });
+  assert.deepStrictEqual(await bookDelete.describeBookDelete('Half Gone'), { foundryDirs: [] });
   const result = await bookDelete.deleteBook('Half Gone');
   assert.strictEqual(result.success, true, result.error);
   assert.deepStrictEqual(foundryCalls, []);
@@ -190,6 +200,134 @@ test('a manifest that will not read is refused by name, and nothing is deleted',
   assert.ok(/could not be read/.test(result.error), result.error);
   assert.strictEqual(inProjects(book.bookDir), true);
   assert.strictEqual(fs.existsSync(book.foundryDir), true);
+});
+
+// ── BF-18: a project per version ────────────────────────────────────────────
+
+/** A book with versions and the Foundry projects made from them, written as the app writes them. */
+function makeVersionedBook(id, { versions, projects }) {
+  const bookDir = path.join(library, 'projects', id);
+  fs.mkdirSync(path.join(bookDir, 'source'), { recursive: true });
+  fs.mkdirSync(path.join(bookDir, 'output'), { recursive: true });
+  const variants = versions.map((v) => {
+    fs.writeFileSync(path.join(bookDir, ...v.path.split('/')), `bytes of ${v.id}`);
+    return {
+      id: v.id, kind: 'ebook', format: 'epub', path: v.path, metadata: { title: v.title || v.id },
+      addedAt: '2026-12-13T00:00:00.000Z',
+      ...(v.loanFrom ? { foundrySource: {
+        projectKey: v.loanFrom, fileName: path.basename(v.path), parentVariantId: null,
+        landedAt: '2026-12-13T00:00:00.000Z',
+      } } : {}),
+    };
+  });
+  fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify({
+    version: 2, projectId: id, projectType: 'book', metadata: { title: id }, variants,
+    foundryProjects: projects.map(([key, sourceVariantId]) => ({ dir: key, sourceVariantId })),
+  }));
+  const dirs = Object.fromEntries(projects.map(([key]) => [key, makeFoundryProject(key, id)]));
+  return { bookDir, dirs, read: () => JSON.parse(fs.readFileSync(path.join(bookDir, 'manifest.json'), 'utf8')) };
+}
+
+test('BF-18: a book with a project per version deletes ALL of them, then itself', async () => {
+  const book = makeVersionedBook('Two Projects', {
+    versions: [{ id: 'v-pdf', path: 'source/a.epub' }, { id: 'v-epub', path: 'source/b.epub' }],
+    projects: [['two-pdf-1111aaaa', 'v-pdf'], ['two-epub-2222bbbb', 'v-epub']],
+  });
+  foundryCalls = [];
+  assert.deepStrictEqual(await bookDelete.describeBookDelete('Two Projects'),
+    { foundryDirs: [book.dirs['two-pdf-1111aaaa'], book.dirs['two-epub-2222bbbb']] });
+  const result = await bookDelete.deleteBook('Two Projects');
+  assert.strictEqual(result.success, true, result.error);
+  assert.deepStrictEqual(foundryCalls, [book.dirs['two-pdf-1111aaaa'], book.dirs['two-epub-2222bbbb']]);
+  for (const dir of Object.values(book.dirs)) assert.strictEqual(fs.existsSync(dir), false, `${dir} survived`);
+  assert.strictEqual(inProjects(book.bookDir), false);
+});
+
+test('BF-18 migration: a book still carrying the old single mapping deletes that project', async () => {
+  const book = makeBook('Old Mapping', 'old-mapping-3333cccc', { legacy: true });
+  foundryCalls = [];
+  assert.deepStrictEqual(await bookDelete.describeBookDelete('Old Mapping'), { foundryDirs: [book.foundryDir] });
+  const result = await bookDelete.deleteBook('Old Mapping');
+  assert.strictEqual(result.success, true, result.error);
+  assert.deepStrictEqual(foundryCalls, [book.foundryDir]);
+  assert.strictEqual(fs.existsSync(book.foundryDir), false);
+});
+
+test('BF-18: deleting a version deletes ITS project and the exports on loan from it, and nothing else', async () => {
+  const book = makeVersionedBook('Flawed Then Fixed', {
+    versions: [
+      { id: 'v-flawed', path: 'source/flawed.epub', title: 'Flawed' },
+      { id: 'v-fixed', path: 'source/fixed.epub', title: 'Fixed' },
+      { id: 'e-flawed', path: 'output/flawed (clean).epub', title: 'Flawed (clean)', loanFrom: 'flawed-4444dddd' },
+      { id: 'e-fixed', path: 'output/fixed (clean).epub', title: 'Fixed (clean)', loanFrom: 'fixed-5555eeee' },
+    ],
+    projects: [['flawed-4444dddd', 'v-flawed'], ['fixed-5555eeee', 'v-fixed']],
+  });
+  assert.deepStrictEqual(await bookDelete.describeVersionDelete('Flawed Then Fixed', 'v-flawed'), {
+    foundryDirs: [book.dirs['flawed-4444dddd']],
+    alsoVersions: [{ id: 'e-flawed', title: 'Flawed (clean)' }],
+  });
+  foundryCalls = [];
+  const withdrawn = await bookDelete.withdrawVersionFoundryProjects('Flawed Then Fixed', 'v-flawed');
+  assert.strictEqual(withdrawn.refusal, null);
+  assert.deepStrictEqual(withdrawn.variantIds, ['v-flawed', 'e-flawed'],
+    'the export on loan from the deleted project must go with the version');
+  assert.deepStrictEqual(foundryCalls, [book.dirs['flawed-4444dddd']]);
+  assert.strictEqual(fs.existsSync(book.dirs['flawed-4444dddd']), false, 'the version\'s project survived');
+  assert.strictEqual(fs.existsSync(book.dirs['fixed-5555eeee']), true, 'the OTHER version\'s project was deleted');
+  assert.deepStrictEqual(book.read().foundryProjects, [{ dir: 'fixed-5555eeee', sourceVariantId: 'v-fixed' }],
+    'the deleted project is still listed, or the other was dropped');
+});
+
+test('BF-18: a version with no project, or an export on loan, deletes no project', async () => {
+  const book = makeVersionedBook('Loan Only', {
+    versions: [
+      { id: 'v-src', path: 'source/src.epub' },
+      { id: 'v-plain', path: 'source/plain.epub' },
+      { id: 'e-src', path: 'output/src (clean).epub', loanFrom: 'loan-6666ffff' },
+    ],
+    projects: [['loan-6666ffff', 'v-src']],
+  });
+  foundryCalls = [];
+  for (const id of ['v-plain', 'e-src']) {
+    assert.deepStrictEqual(await bookDelete.describeVersionDelete('Loan Only', id), { foundryDirs: [], alsoVersions: [] });
+    const withdrawn = await bookDelete.withdrawVersionFoundryProjects('Loan Only', id);
+    assert.deepStrictEqual(withdrawn, { variantIds: [id], refusal: null });
+  }
+  assert.deepStrictEqual(foundryCalls, []);
+  assert.strictEqual(fs.existsSync(book.dirs['loan-6666ffff']), true);
+  assert.strictEqual(book.read().foundryProjects.length, 1);
+});
+
+test('BF-18: Foundry refuses a version\'s project delete — its sentence, and the entry stays', async () => {
+  const book = makeVersionedBook('Refused Version', {
+    versions: [{ id: 'v-one', path: 'source/one.epub' }],
+    projects: [['refused-7777abab', 'v-one']],
+  });
+  const elsewhere = path.join(root, 'elsewhere-version', 'projects');
+  fs.mkdirSync(path.join(elsewhere, 'refused-7777abab'), { recursive: true });
+  foundryProjectsDir = elsewhere;
+  try {
+    const withdrawn = await bookDelete.withdrawVersionFoundryProjects('Refused Version', 'v-one');
+    assert.ok(withdrawn.refusal && withdrawn.refusal.length > 0, 'no sentence came back');
+    assert.deepStrictEqual(book.read().foundryProjects, [{ dir: 'refused-7777abab', sourceVariantId: 'v-one' }]);
+  } finally {
+    foundryProjectsDir = path.join(foundryRoot, 'projects');
+  }
+  assert.strictEqual(fs.existsSync(book.dirs['refused-7777abab']), true);
+});
+
+test('BF-18: variant:delete asks Foundry first, removes every planned version, and the confirmation names it', () => {
+  const main = read('electron/main.ts');
+  const handler = main.slice(main.indexOf("ipcMain.handle('variant:delete'"));
+  const withdrawAt = handler.indexOf('await withdrawVersionFoundryProjects(projectId, variantId)');
+  const writeAt = handler.indexOf('manifestService.modifyManifest(projectId');
+  assert.ok(withdrawAt > 0 && withdrawAt < writeAt, 'the Foundry project is not deleted before our own write');
+  assert.ok(handler.includes('const doomed = new Set(withdrawn.variantIds);'), 'the planned versions are not what is removed');
+  assert.ok(main.includes("ipcMain.handle('variant:describe-delete'"), 'no describe for the version confirmation');
+  const versions = read('src/app/features/studio/components/studio-versions/studio-versions.component.ts');
+  assert.ok(versions.includes('this.electron.variantDescribeDelete(pid, v.id)'),
+    'the version confirmation no longer names its Foundry project');
 });
 
 test('both deletes come here, and nothing else discards a book', () => {

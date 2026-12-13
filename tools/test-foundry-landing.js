@@ -81,7 +81,7 @@ const KEY = 'test-book';
  * A project holding whatever variants the test needs, plus Foundry's tray.
  *
  * `extra` is merged into the manifest — the sweep tests use it to say which
- * version was imported into the Foundry project (`foundryProject.sourceVariantId`),
+ * version was imported into the Foundry project (`foundryProjects[].sourceVariantId`),
  * and one of them uses it to take the mapping away entirely.
  */
 function makeProject(variants = [], extra = {}) {
@@ -98,7 +98,7 @@ function makeProject(variants = [], extra = {}) {
     // A book Foundry has exported for HAS a mapping — that is how the export
     // reached it — so every project here carries one. The sweep visits books by
     // this field and no other, so it is also what the mapping-less test removes.
-    foundryProject: { dir: KEY },
+    foundryProjects: [{ dir: KEY, sourceVariantId: null }],
     createdAt: new Date().toISOString(),
     modifiedAt: new Date().toISOString(),
     ...extra,
@@ -511,12 +511,12 @@ test('a Foundry project directory that is missing entirely is the same no-op', r
 }));
 
 test('a book with no Foundry mapping is never visited', run(async (p) => {
-  // Only `foundryProject` says which tray belongs to which book. A tray under a
+  // Only `foundryProjects` says which tray belongs to which book. A tray under a
   // key no book claims is left entirely alone — guessing its owner is the thing
   // the import announcement exists to avoid.
   p.exportFile('Test Book.epub', 'X');
   const m = p.read();
-  delete m.foundryProject;
+  delete m.foundryProjects;
   fs.writeFileSync(path.join(p.projectDir, 'manifest.json'), JSON.stringify(m, null, 2));
 
   const res = await sweep(p);
@@ -527,13 +527,13 @@ test('a book with no Foundry mapping is never visited', run(async (p) => {
 
 test('a swept export nests under the version the mapping names', run(async (p) => {
   // Same derivation the live landing uses: the parent is whatever
-  // `foundryProject.sourceVariantId` says at the moment the file is filed, never
+  // the project's entry (`foundryProjects[].sourceVariantId`) says at the moment the file is filed, never
   // inferred from the export's contents.
   p.exportFile('Test Book.epub', 'X');
   await sweep(p);
   const v = p.variants().find((x) => !!x.foundrySource);
   assert.strictEqual(v.foundrySource.parentVariantId, 'parent-1');
-}, [ebookVariant('parent-1', 'orig.epub')], { foundryProject: { dir: KEY, sourceVariantId: 'parent-1' } }));
+}, [ebookVariant('parent-1', 'orig.epub')], { foundryProjects: [{ dir: KEY, sourceVariantId: 'parent-1' }] }));
 
 test('a mapping naming no source version lands the export at top level', run(async (p) => {
   p.exportFile('Test Book.epub', 'X');
