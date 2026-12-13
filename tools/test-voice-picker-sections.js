@@ -146,6 +146,22 @@ check('anchors are never compared: a row\'s anchor does not split a voice', () =
   assert.deepStrictEqual(labels(p), [vp.EVERY_SERVER_HEADING]);
 });
 
+check('a hosted zero-shot is its clip: different base revisions, same clip → ONE voice; another clip → split', () => {
+  const zs = (rev, sha) => row('owen-drama3-zeroshot', {
+    narratorEngine: 'drama3', kind: 'zeroshot', revision: rev, anchor: { sha256: sha, seconds: 24.24 },
+  });
+  const same = build(inventory(answered('mac', [zs('060acc8e5d9e', 'c1')]), answered('pc', [zs('a6f588691a13', 'c1')])));
+  assert.deepStrictEqual(labels(same), [vp.EVERY_SERVER_HEADING], 'the base differs per machine by design');
+  const [v] = sectionOf(same, vp.EVERY_SERVER_HEADING).voices;
+  assert.deepStrictEqual(v.servers, ['mac', 'pc']);
+  assert.strictEqual(v.identity.clip, 'c1');
+  assert.deepStrictEqual(vi.readVoiceChoice(v.value), { voice: 'owen-drama3-zeroshot', identity: { adapter: null, clip: 'c1', revision: null } });
+  const split = build(inventory(answered('mac', [zs('r', 'c1')]), answered('pc', [zs('r', 'c2')])));
+  assert.ok(!labels(split).includes(vp.EVERY_SERVER_HEADING), 'two clips are two speakers, even on one base');
+  // A checkpoint voice's anchor is still never compared (the check above), and its identity has no clip.
+  assert.ok(!('clip' in vi.voiceIdentityOf(row('x', { kind: 'checkpoint', anchor: { sha256: 'c9' } }))));
+});
+
 check('a row stating neither adapter nor revision is shown greyed on its server and matches nothing', () => {
   const p = build(inventory(answered('mac', [row('ghost', { revision: null })]), answered('pc', [row('ghost', { revision: null })])));
   assert.deepStrictEqual(labels(p), ['mac', 'pc']);

@@ -51,9 +51,9 @@ function check(name, fn) {
 function voice(id, {
   display = id, loadable = true, reason = null, needsReference = false,
   narratorEngine = 'higgs-v3', installed = true, backendSupported = true,
-  adapter = null, revision = 'rev1', baseRevision = null,
+  adapter = null, revision = 'rev1', baseRevision = null, kind = 'checkpoint', anchor = null,
 } = {}) {
-  return { id, display, loadable, reason, needsReference, narratorEngine, installed, backendSupported, adapter, revision, baseRevision };
+  return { id, display, loadable, reason, needsReference, narratorEngine, installed, backendSupported, adapter, revision, baseRevision, kind, anchor };
 }
 
 /**
@@ -193,6 +193,8 @@ check('each row carries what the picker and the venue filter read — verbatim, 
       revision: 'r9', installed: false, loadable: false, backendSupported: true, needsReference: false,
       reason: 'weights not pulled' });
   assert.strictEqual('baseRevision' in row, false, 'baseRevision is ignored (ruling 3), so it is not carried');
+  assert.strictEqual(row.kind, 'checkpoint');
+  assert.strictEqual(row.anchor, null);
 });
 
 Promise.all(pending).then(() => {

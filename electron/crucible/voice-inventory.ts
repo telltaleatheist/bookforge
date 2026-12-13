@@ -94,8 +94,12 @@ export interface InventoryVoice {
   readonly backendSupported: boolean;
   /** The LoRA adapter (sha12) this voice runs, or null. Half of its identity. */
   readonly adapter: string | null;
-  /** The voice's revision. The other half of its identity when there is no adapter. */
+  /** The voice's revision. Its identity when there is no adapter and no hosted clip. */
   readonly revision: string | null;
+  /** Crucible's kind (checkpoint, token, zeroshot). A hosted zero-shot's identity is its clip. */
+  readonly kind: string | null;
+  /** The stored anchor / zero-shot clip, or null. */
+  readonly anchor: { readonly sha256: string } | null;
 }
 
 /**
@@ -221,6 +225,8 @@ export async function readVoiceInventory(
         backendSupported: v.backendSupported,
         adapter: v.adapter,
         revision: v.revision,
+        kind: v.kind,
+        anchor: v.anchor === null ? null : { sha256: v.anchor.sha256 },
       })),
     };
   }));

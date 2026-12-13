@@ -12,7 +12,9 @@
  * ── The rule (Owen's ruling 3) ──────────────────────────────────────────────
  *
  *  - SAME VOICE = same id AND, when the voice runs a LoRA adapter, the same adapter (Crucible's
- *    `adapter`, the sha256's first 12 hex digits). With no adapter, the same `revision`.
+ *    `adapter`, the sha256's first 12 hex digits). A hosted zero-shot (kind "zeroshot" with a stored
+ *    clip) compares the clip's sha256: its base revision differs per machine like an adapter's.
+ *    Otherwise, the same `revision`.
  *  - `baseRevision` is IGNORED: under an adapter it is the base weights' revision, which differs per
  *    machine by design (an MLX conversion on the Mac, the CUDA weights on the PC).
  *  - Anchors are never compared: Crucible guarantees they do not differ between machines.
@@ -28,15 +30,28 @@
 export interface VoiceIdentity {
   /** The LoRA adapter (sha12) the voice runs, or null for a voice with none. */
   readonly adapter: string | null;
-  /** The voice's own revision. Read only when `adapter` is null. */
+  /**
+   * A HOSTED ZERO-SHOT's stored clip (the anchor's sha256), or null. Owen, 2026-12-13: "all thats
+   * required to have a zero shot speaker is to have the base model and an anchor clip". The base is
+   * per-machine by design (as under an adapter), so the clip is what makes it the same speaker.
+   * Read only when `adapter` is null. Absent in identities persisted before it existed.
+   */
+  readonly clip?: string | null;
+  /** The voice's own revision. Read only when `adapter` and `clip` are null. */
   readonly revision: string | null;
 }
 
-/** The fields of a `GET /v1/voices` row this module reads. Structural, so no SDK import is needed. */
-export interface VoiceRowFacts {
-  readonly id: string;
+/** The row facts identity reads. `kind`/`anchor` are optional only for rows built in keepers. */
+export interface VoiceIdentityFacts {
   readonly adapter: string | null;
   readonly revision: string | null;
+  readonly kind?: string | null;
+  readonly anchor?: { readonly sha256: string } | null;
+}
+
+/** The fields of a `GET /v1/voices` row this module reads. Structural, so no SDK import is needed. */
+export interface VoiceRowFacts extends VoiceIdentityFacts {
+  readonly id: string;
   readonly backendSupported: boolean;
   readonly installed: boolean;
   readonly loadable: boolean;
@@ -44,13 +59,16 @@ export interface VoiceRowFacts {
 }
 
 /** The identity a row states, copied out of it. */
-export function voiceIdentityOf(row: { readonly adapter: string | null; readonly revision: string | null }): VoiceIdentity {
-  return { adapter: row.adapter ?? null, revision: row.revision ?? null };
+export function voiceIdentityOf(row: VoiceIdentityFacts): VoiceIdentity {
+  const adapter = row.adapter ?? null;
+  const clip = adapter === null && row.kind === 'zeroshot' ? (row.anchor?.sha256 ?? null) : null;
+  // `clip` is present only when it is the identity, so a checkpoint voice's identity keeps its shape.
+  return clip === null ? { adapter, revision: row.revision ?? null } : { adapter, clip, revision: row.revision ?? null };
 }
 
 /** Does this identity say anything at all? An adapter, or else a revision. */
 export function identityIsKnown(identity: VoiceIdentity): boolean {
-  return identity.adapter !== null || identity.revision !== null;
+  return identity.adapter !== null || (identity.clip ?? null) !== null || identity.revision !== null;
 }
 
 /**
@@ -59,12 +77,16 @@ export function identityIsKnown(identity: VoiceIdentity): boolean {
  */
 export function sameVoiceIdentity(a: VoiceIdentity, b: VoiceIdentity): boolean {
   if (a.adapter !== null || b.adapter !== null) return a.adapter === b.adapter;
+  const ca = a.clip ?? null;
+  const cb = b.clip ?? null;
+  if (ca !== null || cb !== null) return ca === cb;
   return a.revision !== null && a.revision === b.revision;
 }
 
 /** "adapter abac3a9c4b20" / "revision 3d778ad4f4" — for sentences and logs. */
 export function describeVoiceIdentity(identity: VoiceIdentity): string {
   if (identity.adapter !== null) return `adapter ${identity.adapter}`;
+  if ((identity.clip ?? null) !== null) return `clip ${identity.clip!.slice(0, 12)}`;
   if (identity.revision !== null) return `revision ${identity.revision.slice(0, 10)}`;
   return 'no stated identity';
 }
@@ -110,17 +132,22 @@ export function narratedEngineOf(narratorEngine: string | null | undefined): 'hi
  */
 export function readVoiceIdentity(value: unknown, where: string): VoiceIdentity | undefined {
   if (value === undefined || value === null) return undefined;
-  const v = value as { adapter?: unknown; revision?: unknown };
+  const v = value as { adapter?: unknown; clip?: unknown; revision?: unknown };
   const okField = (x: unknown) => x === null || (typeof x === 'string' && x.trim() !== '');
-  if (typeof value !== 'object' || !okField(v.adapter ?? null) || !okField(v.revision ?? null)) {
+  if (typeof value !== 'object' || !okField(v.adapter ?? null) || !okField(v.clip ?? null) || !okField(v.revision ?? null)) {
     throw new Error(
-      `${where}: voiceIdentity ${JSON.stringify(value)} is not {adapter, revision} (each a string or null). `
+      `${where}: voiceIdentity ${JSON.stringify(value)} is not {adapter, clip, revision} (each a string or null). `
       + 'Pick the voice again in the narration dialog.');
   }
-  const identity = { adapter: (v.adapter as string | null) ?? null, revision: (v.revision as string | null) ?? null };
+  const clip = (v.clip as string | null) ?? null;
+  const identity: VoiceIdentity = {
+    adapter: (v.adapter as string | null) ?? null,
+    ...(clip === null ? {} : { clip }),
+    revision: (v.revision as string | null) ?? null,
+  };
   if (!identityIsKnown(identity)) {
     throw new Error(
-      `${where}: voiceIdentity names neither an adapter nor a revision, so it identifies no voice. `
+      `${where}: voiceIdentity names no adapter, clip or revision, so it identifies no voice. `
       + 'Pick the voice again in the narration dialog.');
   }
   return identity;
@@ -185,9 +212,10 @@ export function describeVoiceAtServer(server: string, at: VoiceAtServer): string
  */
 const KEY_SEP = '#';
 
-/** The picker value for one voice: `<id>#a:<adapter>` or `<id>#r:<revision>`. */
+/** The picker value for one voice: `<id>#a:<adapter>`, `<id>#c:<clip>` or `<id>#r:<revision>`. */
 export function voiceChoiceKey(voice: string, identity: VoiceIdentity): string {
   if (identity.adapter !== null) return `${voice}${KEY_SEP}a:${identity.adapter}`;
+  if ((identity.clip ?? null) !== null) return `${voice}${KEY_SEP}c:${identity.clip}`;
   if (identity.revision !== null) return `${voice}${KEY_SEP}r:${identity.revision}`;
   throw new Error(`voice "${voice}" has no identity to key a picker row on (no adapter, no revision).`);
 }
@@ -203,6 +231,7 @@ export function readVoiceChoice(value: string): { readonly voice: string; readon
   const voice = value.slice(0, at);
   const rest = value.slice(at + 1);
   if (rest.startsWith('a:') && rest.length > 2) return { voice, identity: { adapter: rest.slice(2), revision: null } };
+  if (rest.startsWith('c:') && rest.length > 2) return { voice, identity: { adapter: null, clip: rest.slice(2), revision: null } };
   if (rest.startsWith('r:') && rest.length > 2) return { voice, identity: { adapter: null, revision: rest.slice(2) } };
   return { voice: value, identity: undefined };
 }

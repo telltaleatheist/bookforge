@@ -162,7 +162,7 @@ import { externalGpuJobLock } from '../shared/gpu/external-job-lock';
 /* The text server's own command line, so the global `|vllm` sweep spares it. */
 import { ownBatchPids, parseWmicProcessCsv } from '../shared/gpu/own-batch-processes';
 import { narrationPrepBudget, type CrucibleStatedBand } from './narration-prep-budget';
-import { readVoiceIdentity, type VoiceIdentity } from '../shared/crucible/voice-identity';
+import { describeVoiceIdentity, readVoiceIdentity, type VoiceIdentity } from '../shared/crucible/voice-identity';
 import {
   NARRATOR_APP_RE,
   NARRATOR_BATCH_RE,
@@ -4369,7 +4369,7 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
 
       await logger.log('INFO', jobId,
         `Crucible render on "${server}": ${chunks.length} chunk(s), voice "${voice}"`
-        + `${job.identity === undefined ? '' : ` (${job.identity.adapter !== null ? `adapter ${job.identity.adapter}` : `revision ${job.identity.revision}`})`}`);
+        + `${job.identity === undefined ? '' : ` (${describeVoiceIdentity(job.identity)})`}`);
       writeWorkerLog(`[CRUCIBLE] ${server}: submitting ${chunks.length} chunk(s) as "${voice}"`);
 
       // A DRAMA 3 RENDER STATES ITS HISTORY, the run's choice (BF-17), and a resume picks up each

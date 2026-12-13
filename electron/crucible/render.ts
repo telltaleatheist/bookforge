@@ -92,6 +92,7 @@ import { reconcileStreamEnding, type CrucibleStreamEnding } from './in-flight-sw
 import { renderSessionDirOf } from '../narrator-paths';
 import {
   describeVoiceIdentity, narratedEngineOf, sameVoiceIdentity, voiceIdentityOf, type VoiceIdentity,
+  type VoiceIdentityFacts,
 } from '../../shared/crucible/voice-identity';
 import {
   CrucibleRenderNotDone, downloadRenderArtifacts, type RenderArtifactsOutcome,
@@ -329,7 +330,7 @@ export function crucibleVoiceFor(ttsEngine: string | undefined, voiceId: string 
  * under the same id.
  */
 export function assertVoiceRowFitsJob(
-  row: { readonly narratorEngine: string | null; readonly adapter: string | null; readonly revision: string | null },
+  row: VoiceIdentityFacts & { readonly narratorEngine: string | null },
   server: string,
   voice: string,
   job: { readonly engine: string; readonly identity?: VoiceIdentity },
