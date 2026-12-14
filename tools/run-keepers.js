@@ -651,6 +651,11 @@ const SUITES = [
   // play; and it dropped `pace`'s measured band entirely, so two clients packed
   // one voice on one server to two bands. Executed, not grepped.
   'test-extension-voice-band',
+  // The reader extension plays each voice at the rate its session states. The
+  // player was built around 24 kHz and refused anything else, so a Drama 3
+  // voice (44.1 kHz) loaded, was refused, and unloaded (Owen, 2026-12-13). The
+  // WAV header and byte math run at the rate in hand; no 24 kHz constant is left.
+  'test-extension-pcm-rate',
   // A backtick inside a template's own comment ENDS the template literal, and
   // the errors then point at unrelated lines. It happened three times on
   // 2026-09-17 -- two HTML comments and one CSS comment in styles: [...] --

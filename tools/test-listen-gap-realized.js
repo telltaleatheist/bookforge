@@ -254,8 +254,12 @@ async function main() {
    *
    * Lifted by text because neither player exports it: `offscreen.ts` is a browser
    * document that builds an `<audio>` element at import, and the Bookshelf one is
-   * an Angular service. The class itself depends on nothing but
-   * `BYTES_PER_SECOND`, which is supplied here at the rate both files declare.
+   * an Angular service. The Bookshelf class depends on nothing but
+   * `BYTES_PER_SECOND`, which is supplied here at the rate it declares. The
+   * extension's is born at its stream's own rate (2026-12-13, so a 44.1 kHz
+   * Drama 3 voice plays), takes it as its second constructor argument and
+   * depends on nothing outside itself; `newSession` passes 24000, which the
+   * Bookshelf constructor simply ignores.
    *
    * NEWLINES ARE NORMALIZED FIRST. A worktree checkout on Windows lands CRLF, and
    * a matcher anchored on "\n}" then finds nothing and silently pins an empty
@@ -278,6 +282,8 @@ async function main() {
     return module_.exports;
   }
 
+  const newSession = (Session, rate = 24000) => new Session('req-1', rate);
+
   const PLAYERS = [
     ['the extension', path.join(EXT, 'src', 'offscreen.ts')],
     ['the Bookshelf reader', path.join(
@@ -287,7 +293,7 @@ async function main() {
   for (const [who, file] of PLAYERS) {
     await check(`${who} inserts the gap INSIDE the row's boundary`, () => {
       const Session = sessionClassFrom(file);
-      const s = new Session('req-1');
+      const s = newSession(Session);
       s.initSlots(['Row zero.', 'Row one.']);
       s.addChunk(0, 0, new Uint8Array(BYTES_PER_SECOND));      // 1.0 s
       s.markDone(0, 0.62);
@@ -308,7 +314,7 @@ async function main() {
 
     await check(`${who} refuses a row that retired without a gap`, () => {
       const Session = sessionClassFrom(file);
-      const s = new Session('req-1');
+      const s = newSession(Session);
       s.initSlots(['Row zero.']);
       s.addChunk(0, 0, new Uint8Array(BYTES_PER_SECOND));
       assert.throws(() => s.markDone(0, undefined), /gap/i,
@@ -321,7 +327,7 @@ async function main() {
       // and that is the point: the number is narrator's, per row, and this side
       // has no tier table of its own to disagree with.
       const Session = sessionClassFrom(file);
-      const s = new Session('req-1');
+      const s = newSession(Session);
       s.initSlots(['A beat follows this.', 'And this one is ordinary.']);
       s.addChunk(0, 0, new Uint8Array(BYTES_PER_SECOND));
       s.markDone(0, 2.5);
@@ -332,6 +338,32 @@ async function main() {
       assert.strictEqual(s.seconds, 1.0 + 2.5 + 1.0 + 0.62);
     });
   }
+
+  await check('the extension inserts the gap at ITS OWN rate — a 44.1 kHz voice\'s pause is as long', () => {
+    // Drama 3 streams at 44100 Hz. The same 0.62 s is 54,684 bytes there, not
+    // 29,760, and a player that counted it at 24 kHz would clip every pause to
+    // 0.34 s and walk the highlight away from the voice.
+    const Session = sessionClassFrom(path.join(EXT, 'src', 'offscreen.ts'));
+    const DRAMA3_BPS = 44100 * 2;
+    const s = newSession(Session, 44100);
+    s.initSlots(['Row zero.', 'Row one.']);
+    s.addChunk(0, 0, new Uint8Array(DRAMA3_BPS));
+    s.markDone(0, 0.62);
+    s.addChunk(1, 0, new Uint8Array(DRAMA3_BPS));
+    s.markDone(1, 0.62);
+    s.drain();
+    assert.strictEqual(s.boundaries[1], DRAMA3_BPS + 54684);
+    assert.ok(Math.abs(s.seconds - (1.0 + 0.62 + 1.0 + 0.62)) < 1e-4,
+      `the block is ${s.seconds}s at 44.1 kHz`);
+    assert.strictEqual(s.sentenceAt(1.61), 0);
+    assert.strictEqual(s.sentenceAt(1.63), 1);
+  });
+
+  await check('the extension refuses a player session with no rate rather than assume one', () => {
+    const Session = sessionClassFrom(path.join(EXT, 'src', 'offscreen.ts'));
+    assert.throws(() => new Session('req-1'), /Hz/);
+    assert.throws(() => new Session('req-1', 0), /Hz/);
+  });
 
   console.log(failures === 0
     ? '\nOne gap, one owner, realized where the rows are joined.'

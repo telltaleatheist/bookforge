@@ -123,7 +123,8 @@ a 1.25×/1.5× speed slider. Instead:
 - Assemble received PCM16 into a growing in-memory byte sequence (array of
   `Uint8Array` segments, in playback order).
 - Play it via **one `<audio>` element** whose `src` is a WAV blob URL
-  (44-byte WAV header for PCM16 mono 24 kHz + the segments). Set
+  (44-byte WAV header for PCM16 mono at the session's own rate — 24 kHz for
+  Higgs, 44.1 kHz for Drama 3 — + the segments). Set
   `audio.preservesPitch = true` (cast to `any` if lib.dom lacks it) and
   `audio.playbackRate = rate` after every load.
 - The blob is **rebuilt lazily**, never while audibly playing:
@@ -132,7 +133,8 @@ a 1.25×/1.5× speed slider. Instead:
     (`session.seconds > blobSeconds`) — reload at `currentTime = blobSeconds`
     and resume,
   - on a seek past the current blob's end.
-- `bytes / 48000 = seconds` (24 kHz × 2 bytes); all position math is byte-derived
+- `bytes / (rate × 2) = seconds`, at the rate the session states (48,000 B/s at
+  24 kHz, 88,200 at 44.1 kHz; `src/pcm.ts`); all position math is byte-derived
   and exact.
 
 **Why the swap gaps don't matter**: a src swap costs ~10–40 ms. By construction

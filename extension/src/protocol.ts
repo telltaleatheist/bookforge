@@ -41,19 +41,19 @@
 export const DEFAULT_PORT = 8766;
 export const DEFAULT_HOST = '127.0.0.1';
 
-/**
- * The one sample rate the player is built around: 24 kHz mono PCM16.
+/*
+ * NO SAMPLE RATE IS DECLARED HERE ANY MORE, and that is the point.
  *
- * Every Crucible voice states its own rate (`VoiceInfo.sampleRate`, and the
- * session repeats it), and every voice in today's catalog says 24000 — which
- * the SDK's own comment calls "exactly the kind of coincidence that becomes a
- * hard-coded number if it is not written down". So it is written down here, and
- * `offscreen.ts` CHECKS the open session against it and refuses by name rather
- * than playing a 44.1 kHz voice at 0.54x and calling it a bug in the model.
+ * This file used to export `SAMPLE_RATE = 24000` and `BYTES_PER_SECOND`, with a
+ * note that every voice in the catalog said 24000 and that the player refused
+ * any other rate by name. Then Drama 3 arrived at 44100 Hz and the refusal was
+ * the whole of what a Drama 3 voice could do here (Owen, 2026-12-13). Speech is
+ * not on this socket at all, and its rate is not a constant: each Crucible
+ * session states its own (`TtsStreamSession.sampleRate`), and the player carries
+ * that rate with the audio — into every Session, cache entry and WAV header
+ * (`pcm.ts`, `offscreen.ts`). The recorder's rate is the CAPTURE rate, sent with
+ * `record.start` below.
  */
-export const SAMPLE_RATE = 24000;
-/** Bytes per second of PCM16 mono @ 24 kHz: 24000 samples × 2 bytes. */
-export const BYTES_PER_SECOND = SAMPLE_RATE * 2;
 
 // ─── Client → server ────────────────────────────────────────────────────────
 

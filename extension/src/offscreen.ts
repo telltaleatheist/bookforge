@@ -47,12 +47,11 @@ import { CrucibleRefused } from '@crucible/client';
 import type { Activity, CrucibleClient, StreamOptions, TtsStreamSession, VoiceInfo } from '@crucible/client';
 import { crucibleQueuedLine } from '../../shared/crucible/server-queue';
 import {
-  BYTES_PER_SECOND,
   CLOSE_AUTH,
-  SAMPLE_RATE,
   ServerEvent,
   ClientAction
 } from './protocol';
+import { playableRateRefusal, pcmSeconds, wavHeader } from './pcm';
 import {
   RECORDER,
   SilenceWatch,
@@ -236,9 +235,10 @@ const FAST_START_MIN_SECONDS = 1.0;
 // is warm, and abandoning a page throws all of it away.
 //
 // It was 2000s (33 minutes) — sized only as "a whole short article", which it achieved
-// by being far larger than one. Cached audio is PCM16 mono @ 24 kHz = 48 KB/s, so this
-// window is ~29 MB against the LRU's CACHE_LIMIT_BYTES (256 MB): the cap was never what
-// bounded read-ahead, so raising or lowering this is a decision about compute, not RAM.
+// by being far larger than one. Cached audio is PCM16 mono at the voice's own rate —
+// 48 KB/s for a 24 kHz Higgs voice, 88 KB/s for a 44.1 kHz Drama 3 one — so this window
+// is ~29 MB or ~53 MB against the LRU's CACHE_LIMIT_BYTES (256 MB): the cap was never
+// what bounded read-ahead, so raising or lowering this is a decision about compute, not RAM.
 const PREFETCH_LOOKAHEAD_SECONDS = 600;
 const SEEK_STEP_GRACE = 0.05;
 // THE PAUSE AFTER A ROW IS NOT A CONSTANT HERE ANY MORE (Owen, 2026-09-18: "yes,
@@ -274,6 +274,14 @@ interface Slot {
 
 class Session {
   requestId: string;
+  /** The rate of every byte in `segments`, from the stream (or cache entry) this
+   *  session was born from. One session is one blob is one rate: nothing at
+   *  another rate is ever appended to it (see `chunkRateRefusal`). */
+  readonly sampleRate: number;
+  /** PCM16 mono at `sampleRate`: two bytes per sample. Computed here rather than
+   *  imported so the class depends on nothing outside itself (the keeper
+   *  `tools/test-listen-gap-realized.js` lifts it out of this file and runs it). */
+  readonly bytesPerSecond: number;
   sentences: string[] = [];
   slots: Slot[] = [];
   segments: Uint8Array[] = [];
@@ -318,7 +326,18 @@ class Session {
    *  its audio was generated for. */
   fastStart = false;
 
-  constructor(requestId: string) { this.requestId = requestId; }
+  constructor(requestId: string, sampleRate: number) {
+    if (!Number.isInteger(sampleRate) || sampleRate <= 0) {
+      // Unreachable by construction — `ensureStream` refuses a session whose
+      // rate is not playable before any Session is made from it — so it is
+      // named rather than defaulted: a rate invented here is a wrong speed.
+      throw new Error(`a player session was asked for at ${String(sampleRate)} Hz; every session `
+        + 'plays at the rate its stream states and this player has none of its own.');
+    }
+    this.requestId = requestId;
+    this.sampleRate = sampleRate;
+    this.bytesPerSecond = sampleRate * 2;
+  }
 
   initSlots(sentences: string[]): void {
     this.sentences = sentences;
@@ -380,7 +399,9 @@ class Session {
             + "is narrator's own classification of it and this player invents none.",
           );
         }
-        const gap = Math.floor(slot.gapSec * BYTES_PER_SECOND);
+        // At THIS session's rate: the same 0.62 s is 29,760 bytes at 24 kHz and
+        // 54,684 at 44.1 kHz.
+        const gap = Math.floor(slot.gapSec * this.bytesPerSecond);
         const even = gap - (gap % 2);   // PCM16 = 2 bytes/sample, keep aligned
         if (even > 0) {
           this.segments.push(new Uint8Array(even));
@@ -407,13 +428,13 @@ class Session {
     }
   }
   sentenceAt(seconds: number): number {
-    const byte = seconds * BYTES_PER_SECOND;
+    const byte = seconds * this.bytesPerSecond;
     for (let i = this.appendCursor; i >= 1; i--) {
       if (byte >= this.boundaries[i]) return i;
     }
     return 0;
   }
-  get seconds(): number { return this.bytes / BYTES_PER_SECOND; }
+  get seconds(): number { return this.bytes / this.bytesPerSecond; }
 }
 
 // ─── Cache ────────────────────────────────────────────────────────────────────
@@ -428,6 +449,10 @@ class Session {
 interface CacheEntry {
   segments: Uint8Array[];
   bytes: number;
+  /** The rate `segments` were rendered at. An entry is only ever replayed or
+   *  resumed by a session at this same rate (`cacheGetAt`): resuming a 24 kHz
+   *  prefix under a 44.1 kHz tail would play half the block at the wrong speed. */
+  sampleRate: number;
   boundaries: number[];
   sentences: string[];
   /** sentences rendered so far — === sentences.length when complete */
@@ -447,10 +472,29 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const cache = new Map<string, CacheEntry>();
 let lruCounter = 0;
 
-function cacheGet(key: string): CacheEntry | undefined {
+/**
+ * The rendered audio held for `key`, if it was rendered at `sampleRate` — the
+ * rate of the stream that would play or resume it.
+ *
+ * The key is (voice, text), and one voice id has one rate on one server, so a
+ * mismatch means the voice behind that id changed (a server updated its
+ * engine). That audio is not what the voice sounds like any more and a partial
+ * of it cannot be resumed at the new rate, so it is DISCARDED, by name on the
+ * console, and the block renders fresh — never stitched, never replayed at the
+ * new rate's speed.
+ */
+function cacheGetAt(key: string, sampleRate: number): CacheEntry | undefined {
   const entry = cache.get(key);
   if (!entry) return undefined;
   if (Date.now() - entry.touchedAt > CACHE_TTL_MS) {
+    cache.delete(key);
+    forgetRendered(key);
+    return undefined;
+  }
+  if (entry.sampleRate !== sampleRate) {
+    console.warn(`[BFR] discarding a rendered block held at ${entry.sampleRate} Hz: this voice `
+      + `now streams at ${sampleRate} Hz, and audio at one rate is never spliced into or played `
+      + 'as the other. It renders again.');
     cache.delete(key);
     forgetRendered(key);
     return undefined;
@@ -478,8 +522,10 @@ setInterval(sweepExpiredCache, 15 * 60 * 1000);
 
 function cachePut(key: string, entry: Omit<CacheEntry, 'lastUsed' | 'touchedAt'>): void {
   // Never let a shorter partial overwrite a longer/complete render of the same text.
+  // (Only at the same rate: a longer render at another rate is not the same audio.)
   const existing = cache.get(key);
-  if (existing && (existing.complete || existing.renderedCount >= entry.renderedCount) && !entry.complete) {
+  if (existing && existing.sampleRate === entry.sampleRate
+      && (existing.complete || existing.renderedCount >= entry.renderedCount) && !entry.complete) {
     existing.lastUsed = ++lruCounter;
     existing.touchedAt = Date.now();
     return;
@@ -521,6 +567,7 @@ function retainSession(s: Session, item: QueueItem | null): void {
   cachePut(key, {
     segments: s.segments,
     bytes: s.bytes,
+    sampleRate: s.sampleRate,
     boundaries: s.boundaries,
     sentences: s.sentences,
     renderedCount: s.appendCursor,
@@ -535,7 +582,7 @@ function retainSession(s: Session, item: QueueItem | null): void {
  * from `resumeFrom` — which is the whole point of keeping partials.
  */
 function sessionFromCache(requestId: string, cached: CacheEntry): Session {
-  const s = new Session(requestId);
+  const s = new Session(requestId, cached.sampleRate);
   s.sentences = cached.sentences;
   s.segments = [...cached.segments];
   s.bytes = cached.bytes;
@@ -550,17 +597,9 @@ function sessionFromCache(requestId: string, cached: CacheEntry): Session {
 
 // ─── WAV assembly ─────────────────────────────────────────────────────────────
 
-function buildWav(segments: Uint8Array[], totalBytes: number): Blob {
-  const header = new ArrayBuffer(44);
-  const view = new DataView(header);
-  const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); view.setUint32(4, 36 + totalBytes, true);
-  w(8, 'WAVE'); w(12, 'fmt ');
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, 24000, true); view.setUint32(28, BYTES_PER_SECOND, true);
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  w(36, 'data'); view.setUint32(40, totalBytes, true);
-  return new Blob([header, ...segments] as BlobPart[], { type: 'audio/wav' });
+/** One session's audio as one WAV, at that session's own rate (`pcm.ts`). */
+function buildWav(s: Session): Blob {
+  return new Blob([wavHeader(s.bytes, s.sampleRate), ...s.segments] as BlobPart[], { type: 'audio/wav' });
 }
 
 // ─── Player + queue state ─────────────────────────────────────────────────────
@@ -791,7 +830,8 @@ let connectionError: string | null = null;
 interface LiveStream {
   readonly session: TtsStreamSession;
   readonly rows: CrucibleRowSession;
-  /** The voice it speaks. One session, one voice. */
+  /** The voice it speaks. One session, one voice — and so one sample rate,
+   *  `session.sampleRate`, which every player Session made for it is born at. */
   readonly voice: string;
   /** The length band rows are packed to, from that voice's own `maxChars`. */
   readonly band: ListenChunkBand;
@@ -1164,14 +1204,19 @@ async function ensureStream(): Promise<LiveStream | null> {
       if (openAbort === abort) openAbort = null;
       if (streamWait !== null) { streamWait = null; broadcast(); }
     }
-    if (session.sampleRate !== SAMPLE_RATE) {
-      // The player's byte arithmetic, its WAV header and its cache are all
-      // 24 kHz. A voice at another rate would play at the wrong speed and
-      // sound like a broken model; it is refused by name instead.
+    /*
+     * THE PLAYER PLAYS AT THE RATE THE SESSION STATES. Higgs voices stream at
+     * 24 kHz and Drama 3 voices at 44.1 kHz, and every player Session, cache
+     * entry and WAV header below takes its rate from here (`pcm.ts`). Until
+     * 2026-12-13 this refused anything but 24000, which closed a Drama 3
+     * session the moment it opened and let the server unload the voice. What
+     * is still refused is a rate no WAV can carry, in a sentence.
+     */
+    const rateRefusal = playableRateRefusal(
+      session.sampleRate, `Voice "${voice}" on Crucible "${named.name}"`);
+    if (rateRefusal !== null) {
       await session.close().catch(() => { /* already gone */ });
-      connectionError = `Voice "${voice}" on Crucible "${named.name}" produces `
-        + `${session.sampleRate} Hz audio, and this extension's player is built for `
-        + `${SAMPLE_RATE} Hz. Refusing to read rather than play it at the wrong speed.`;
+      connectionError = rateRefusal;
       return null;
     }
     const rows = new CrucibleRowSession(session, {
@@ -1440,8 +1485,28 @@ type ListenEvent = {
   duration?: number;
   /** On `done`: the silence this row states must follow it. See Session.markDone. */
   gapSec?: number;
+  /** On `chunk`: the rate of `data`, from the stream that rendered it. */
+  sampleRate?: number;
   error?: string;
 };
+
+/**
+ * Why a chunk cannot join `s`, or null when it can: ONE BLOB IS ONE RATE.
+ *
+ * Every chunk carries its stream's rate (`crucible-rows.ts` stamps it from the
+ * session), and a player Session is born at its stream's rate, so on one stream
+ * they always agree. They can only part when a Session outlives the stream it
+ * was made for and a reopened stream at another rate feeds it — a voice switch
+ * cancels and restarts the read, so that is a server whose voice changed under
+ * the same id. Appending would play those bytes at the wrong speed inside an
+ * otherwise correct block; it is refused by name instead.
+ */
+function chunkRateRefusal(s: Session, sampleRate: number | undefined): string | null {
+  if (sampleRate === s.sampleRate) return null;
+  return `Audio arrived at ${String(sampleRate)} Hz for a block being assembled at `
+    + `${s.sampleRate} Hz. One block plays at one rate, so this read stops here rather than `
+    + 'play part of it at the wrong speed. Press play to read it again at the voice\'s current rate.';
+}
 
 /** Route a session's events to the player or to its read-ahead accumulator. */
 function sinkFor(requestId: string): (event: Record<string, unknown>) => void {
@@ -1597,11 +1662,20 @@ function handleServerEvent(msg: ServerEvent): void {
 function handleListenEvent(msg: ListenEvent): void {
   if (!session || msg.requestId !== session.requestId) return;
   switch (msg.kind) {
-    case 'chunk':
+    case 'chunk': {
+      const refusal = chunkRateRefusal(session, msg.sampleRate);
+      if (refusal !== null) {
+        // What was assembled so far is all at the session's own rate and is
+        // kept (cancelGeneration retains it); the block stops by name.
+        cancelGeneration();
+        failCurrentRead(refusal);
+        return;
+      }
       session.addChunk(msg.sentenceIndex as number, msg.seq as number, msg.data as Uint8Array);
       session.drain();
       afterData();
       return;
+    }
     case 'done':
       // The row's pause travels with its retirement — see Session.markDone.
       session.markDone(msg.sentenceIndex as number, msg.gapSec as number);
@@ -1735,7 +1809,7 @@ function seekWithinCurrent(fraction: number): void {
   if (!session) return;
   const aligned = sentenceStartSecondsFor(fraction);
   const target = Math.max(0, Math.min(session.seconds, aligned ?? fraction * session.seconds));
-  if (target > blobBytes / BYTES_PER_SECOND) loadBlob(target);
+  if (target > blobBytes / session.bytesPerSecond) loadBlob(target);
   else { try { audio.currentTime = target; } catch { /* ignore */ } }
   broadcast();
 }
@@ -1935,7 +2009,21 @@ function isPrefetchingItem(id: string): boolean {
 function handlePrefetchEvent(entry: { session: Session; item: QueueItem }, msg: ListenEvent): void {
   const { session: s, item } = entry;
   switch (msg.kind) {
-    case 'chunk': s.addChunk(msg.sentenceIndex as number, msg.seq as number, msg.data as Uint8Array); s.drain(); return;
+    case 'chunk': {
+      const refusal = chunkRateRefusal(s, msg.sampleRate);
+      if (refusal !== null) {
+        // Read-ahead nobody is listening to yet: drop it, keeping what it holds
+        // at its own rate. The next fill starts the block again on the stream as
+        // it is now, and `cacheGetAt` discards the old-rate prefix by name.
+        console.warn('[BFR] read-ahead', s.requestId, 'dropped:', refusal);
+        retainSession(s, item);
+        dropPrefetchByRequest(s.requestId);
+        return;
+      }
+      s.addChunk(msg.sentenceIndex as number, msg.seq as number, msg.data as Uint8Array);
+      s.drain();
+      return;
+    }
     case 'done': s.markDone(msg.sentenceIndex as number, msg.gapSec as number); s.drain(); return;
     case 'failed': s.markFailed(msg.sentenceIndex as number); s.drain(); return;
     case 'complete':
@@ -2022,12 +2110,13 @@ async function startPrefetch(item: QueueItem): Promise<void> {
     const open = await ensureStream();
     if (open === null || seq !== playSeq) return;
     const voice = open.voice;
+    const sampleRate = open.session.sampleRate;
     const key = await cacheKeyFor(voice, item.text);
     // Re-validate after the awaits: still the same playback context, the target still
     // queued, and not already cached or in flight on another session.
     if (seq !== playSeq) return;
-    const hit = cacheGet(key);
-    if (hit?.complete) { markRendered(item, key, hit.bytes / BYTES_PER_SECOND, true); refill = true; return; }
+    const hit = cacheGetAt(key, sampleRate);
+    if (hit?.complete) { markRendered(item, key, pcmSeconds(hit.bytes, hit.sampleRate), true); refill = true; return; }
     if (!upcoming.some((u) => u.id === item.id)) return;
     if ([...prefetches.values()].some((p) => p.item.id === item.id)) return;
 
@@ -2040,7 +2129,7 @@ async function startPrefetch(item: QueueItem): Promise<void> {
     const usable = hit && (hit.complete || sameSentences(hit.sentences, rows)) ? hit : undefined;
     if (hit && usable === undefined) { cache.delete(key); forgetRendered(key); }
     const requestId = `${item.id}#pf${++reqCounter}`;
-    const s = usable ? sessionFromCache(requestId, usable) : new Session(requestId);
+    const s = usable ? sessionFromCache(requestId, usable) : new Session(requestId, sampleRate);
     s.initSlots(rows);
     prefetches.set(s.requestId, { session: s, item });
     cacheKeyByRequest.set(s.requestId, key);
@@ -2201,10 +2290,11 @@ async function startCurrent(_userInitiated: boolean): Promise<void> {
     return;
   }
   const voice = open.voice;
+  const sampleRate = open.session.sampleRate;
   const key = await cacheKeyFor(voice, item.text);
   if (seq !== playSeq) return;
 
-  const cached = cacheGet(key);
+  const cached = cacheGetAt(key, sampleRate);
 
   // Fully cached — replay with zero server contact. Leave any in-flight read-ahead
   // running so the buffer keeps growing across this boundary.
@@ -2231,7 +2321,9 @@ async function startCurrent(_userInitiated: boolean): Promise<void> {
   // split. Splicing new audio onto a differently-cut prefix is silently wrong.
   const usable = cached && sameSentences(cached.sentences, rows) ? cached : undefined;
   if (cached && usable === undefined) { cache.delete(key); forgetRendered(key); }
-  const s = usable ? sessionFromCache(`${item.id}#${++reqCounter}`, usable) : new Session(`${item.id}#${++reqCounter}`);
+  const s = usable
+    ? sessionFromCache(`${item.id}#${++reqCounter}`, usable)
+    : new Session(`${item.id}#${++reqCounter}`, sampleRate);
   s.initSlots(rows);
   session = s;
   sessionItem = item;
@@ -2479,7 +2571,7 @@ function sentenceStartSecondsFor(fraction: number): number | null {
     idx = i;
   }
   if (idx >= session.appendCursor) return null; // targeted sentence not buffered yet
-  return session.boundaries[idx] / BYTES_PER_SECOND;
+  return session.boundaries[idx] / session.bytesPerSecond;
 }
 
 /**
@@ -2496,14 +2588,17 @@ function resumeIfReady(): void {
   // FAST_START_MIN_SECONDS — audio is arriving continuously here, so the 4s that
   // stops a batch generator from re-stalling immediately would just be four more
   // seconds of the silence the listener is already sitting through.
+  // Seconds to bytes at THIS session's rate: 1 s is 48,000 bytes of a Higgs
+  // voice and 88,200 of a Drama 3 one.
+  const bps = session.bytesPerSecond;
   if (session.fastStart) {
-    if (session.generationDone || pending >= FAST_START_MIN_SECONDS * BYTES_PER_SECOND) {
-      loadBlob(blobBytes / BYTES_PER_SECOND, true);
+    if (session.generationDone || pending >= FAST_START_MIN_SECONDS * bps) {
+      loadBlob(blobBytes / bps, true);
     }
     return;
   }
-  if (session.generationDone || pending >= RESUME_MIN_SECONDS * BYTES_PER_SECOND) {
-    loadBlob(blobBytes / BYTES_PER_SECOND, true);
+  if (session.generationDone || pending >= RESUME_MIN_SECONDS * bps) {
+    loadBlob(blobBytes / bps, true);
   }
 }
 
@@ -2521,7 +2616,7 @@ function startPlayback(): void {
 
 function loadBlob(atSeconds: number, exact = false): void {
   if (!session) return;
-  const blob = buildWav(session.segments, session.bytes);
+  const blob = buildWav(session);
   blobBytes = session.bytes;
   if (blobUrl) URL.revokeObjectURL(blobUrl);
   blobUrl = URL.createObjectURL(blob);
@@ -2595,7 +2690,8 @@ function handleTransport(cmd: TransportCmd): void {
 }
 
 function seekCurrentTo(target: number): void {
-  if (target > blobBytes / BYTES_PER_SECOND) loadBlob(target);
+  if (!session) return;
+  if (target > blobBytes / session.bytesPerSecond) loadBlob(target);
   else { try { audio.currentTime = target; } catch { /* ignore */ } }
 }
 
