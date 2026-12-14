@@ -1514,6 +1514,9 @@ async function runSlice(args) {
     'run-median-s', 'run-sigma', 'long-min-s', 'long-max-s', 'long-max-chars', 'gap-s', 'tail-s', 'tiers',
     'micro-min-s', 'micro-max-s', 'micro-min-words', 'micro-max-words', 'micro-max-rows',
     'micro-weights', 'max-hours', 'exclude-cue-ids',
+    // Drama 3 (finetuning FT-15): LO,HI - each long run's text length drawn uniformly, so clips match render
+    // length (Owen 2026-12-11: "training clip length should match render length"). Dropped here until 2026-12-12.
+    'run-chars-uniform',
     // Missing until 2026-09-23: every clipforge slice since 09-12 logged "0 excluded by --exclude-text-regex" while
     // its caller passed the heading regex - the flag was dropped here, so chapter headings and front/back matter
     // went into every corpus cut through this verb.
@@ -1892,6 +1895,9 @@ function printUsage() {
     '  -- enhancement round-trip (clipforge-enhance.js) --',
     '  enhance-upload   books -> non-dialogue regions -> <=59-min upload parts + map',
     '  split-parts      a master -> parts at quiet points; join-parts puts returns back',
+    '  pack-clips       only a set\'s clips -> <=2 h enhancer upload parts + map; unpack-clips puts them back',
+    '  xcheck           keep only sentence cues a second ASR (Whisper) agrees with (no-epub text); xcheck-words feeds it',
+    '  band-graft       original below 10.5 kHz + only an enhancer\'s rebuilt top band (band-limited books)',
     '  denoise-dir      RoFormer denoise a folder of wavs (WSL, GPU)',
     '  eq-match         match a master to a reference tone (after Premiere/Adobe)',
     '  enhance-reinsert returned upload parts -> each book\'s own timeline',
