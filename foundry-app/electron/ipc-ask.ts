@@ -3,7 +3,7 @@
  *
  * Registered by `registerIpc` (ipc.ts), in its order.
  */
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, dialog, ipcMain, type WebContents } from 'electron';
 import { readAppSettings, writeAppSettings } from '@owen/foundry-core/node/app-settings';
 import { cancelAsk, deleteAskConversation, readAskConversations, readAskSessions, renameAskConversation, saveAskSession, startAsk } from '@owen/foundry-core/node/ask-document';
 import { cancelSuggest, startSuggest } from '@owen/foundry-core/node/suggest-categories';
@@ -53,10 +53,16 @@ export function registerAskDoors(): void {
    * suggestion is saved into the user's categories as it arrives. The book must
    * be one this window opened, the plan door's own gate.
    */
-  ipcMain.handle('analysis:suggest-start', (_event, request: SuggestCategoriesRequest) => {
+  ipcMain.handle('analysis:suggest-start', (event, request: SuggestCategoriesRequest) => {
     const source = admitted(request.inputPath);
     if (source === null) throw new Error(`${request.inputPath} was never opened in this app.`);
-    return startSuggest(request, source, (frame) => { broadcast('analysis:suggest-progress', frame); });
+    const held = holdFor(event.sender, cancelSuggest);
+    const runId = startSuggest(request, source, (frame) => {
+      if (frame.state !== 'running') held.release(frame.runId);
+      broadcast('analysis:suggest-progress', frame);
+    });
+    held.hold(runId);
+    return runId;
   });
   ipcMain.handle('analysis:suggest-cancel', (_event, runId: string) => { cancelSuggest(runId); });
 
@@ -74,8 +80,15 @@ export function registerAskDoors(): void {
    * THE SESSIONS ARE THE RECORD THE REVIEW CARD READS after a reload, written
    * by the renderer once a run has landed, with only what landed.
    */
-  ipcMain.handle('ask:start', (_event, request: AskRequest) =>
-    startAsk(request, (frame) => { broadcast('ask:progress', frame); }));
+  ipcMain.handle('ask:start', (event, request: AskRequest) => {
+    const held = holdFor(event.sender, cancelAsk);
+    const runId = startAsk(request, (frame) => {
+      if (frame.state !== 'running') held.release(frame.runId);
+      broadcast('ask:progress', frame);
+    });
+    held.hold(runId);
+    return runId;
+  });
   ipcMain.handle('ask:cancel', (_event, runId: string) => { cancelAsk(runId); });
   ipcMain.handle('ask:sessions', (_event, projectDir: string) => readAskSessions(projectDir));
   ipcMain.handle('ask:save-session', (_event, projectDir: string, session: AskSession) =>
@@ -108,4 +121,53 @@ export function registerAskDoors(): void {
       : await dialog.showOpenDialog(options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
+}
+
+/*
+ * ── A RUN ENDS WITH THE WINDOW THAT ASKED FOR IT ───────────────────────────
+ *
+ * An Ask (or a category suggestion) runs here in main, but what it comes to is
+ * the renderer's: the marks land on the pane's own stack, the suggestions on
+ * the window's list. A window that closes or reloads takes that pane with it,
+ * so a run it leaves behind can never land anything. It only holds the server
+ * (a session, a model on a card) and the book's one run slot, so the next
+ * window's Send is refused with "This book already has a question running"
+ * and no Stop to press. Owen, 2026-12-14: he asked, closed Foundry's window,
+ * came back, and could not ask again; the run sat waiting on a server.
+ *
+ * So each run is held by the WebContents that started it, and that page going
+ * away (destroyed, or its main frame navigating, which is a reload) cancels
+ * every run it still holds. A run that ended on its own is let go on its
+ * terminal frame; cancelling one twice is a no-op in both modules anyway.
+ */
+interface Holder { hold(runId: string): void; release(runId: string): void }
+const holders = new WeakMap<WebContents, Map<(runId: string) => void, Set<string>>>();
+
+function holdFor(sender: WebContents, cancel: (runId: string) => void): Holder {
+  let byCancel = holders.get(sender);
+  if (byCancel === undefined) {
+    const made = new Map<(runId: string) => void, Set<string>>();
+    byCancel = made;
+    holders.set(sender, made);
+    const gone = (): void => {
+      for (const [stop, ids] of made) {
+        for (const id of ids) stop(id);
+        ids.clear();
+      }
+    };
+    sender.once('destroyed', gone);
+    sender.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) gone();
+    });
+  }
+  let ids = byCancel.get(cancel);
+  if (ids === undefined) {
+    ids = new Set<string>();
+    byCancel.set(cancel, ids);
+  }
+  const mine = ids;
+  return {
+    hold: (runId) => { mine.add(runId); },
+    release: (runId) => { mine.delete(runId); },
+  };
 }
