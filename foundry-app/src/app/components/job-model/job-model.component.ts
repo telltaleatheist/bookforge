@@ -56,6 +56,13 @@
  * pin to follow). Standalone with no engine chosen yet it asks nothing — the
  * run-target above is still deciding, or there is no engine at all and says so.
  *
+ * ASK IS NOT A QUEUED JOB, so the hosted rule is not its rule. Its run goes in
+ * this process to the server it names, hosted or not ({@link topRanked} marks
+ * that picker), so the server somebody picked in its Server box is the one
+ * asked. Until 2026-12-14 the hosted rule came first and swallowed that pick:
+ * inside BookForge the list, and so the run, always went to the top-ranked
+ * server (Owen picked the Mac and the 35B loaded on the PC).
+ *
  * A server that cannot be asked is said BY NAME and the dialog's Start stays off
  * ({@link ready}): a dropdown holding only Automatic would look like a server
  * with no models, and a press made against a list nobody read would be a choice
@@ -150,8 +157,9 @@ export class JobModelComponent {
 
   /** The server this list is asked of, or null for the top-ranked one; undefined is not asking. */
   private readonly target = computed<string | null | undefined>(() => {
-    if (hosted()) return null;
     const pinned = this.server();
+    if (this.topRanked() && pinned.length > 0) return pinned;
+    if (hosted()) return null;
     if (pinned.length > 0) return pinned;
     return this.topRanked() ? null : undefined;
   });
