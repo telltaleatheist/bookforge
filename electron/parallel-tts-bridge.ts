@@ -2433,11 +2433,11 @@ export interface ParallelTtsSettings {
   voiceIdentity?: VoiceIdentity;
   speed: number;
   /**
-   * Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts).
-   * Required for a drama3 render, refused by name when absent: Crucible's own default would
-   * otherwise decide it.
+   * Drama 3 only: how many anchors and history chunks each chunk is fed (BF-28,
+   * shared/tts/drama3-history.ts). Required for a drama3 render, refused by name when absent:
+   * Crucible's own default would otherwise decide it.
    */
-  drama3History?: string;
+  drama3Context?: import('../shared/tts/drama3-history.js').Drama3Context;
   enableTextSplitting: boolean;
   // For language learning: treat each <p> as a sentence, skip e2a's sentence splitting
   sentencePerParagraph?: boolean;
@@ -4374,37 +4374,26 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
         + `${job.identity === undefined ? '' : ` (${describeVoiceIdentity(job.identity)})`}`);
       writeWorkerLog(`[CRUCIBLE] ${server}: submitting ${chunks.length} chunk(s) as "${voice}"`);
 
-      // A DRAMA 3 RENDER STATES ITS HISTORY, the run's choice (BF-17), and a resume picks up each
-      // hole's history where it stopped for a mode that has one (BF-15).
+      // A DRAMA 3 RENDER STATES ITS ANCHORS AND HISTORY CHUNKS, the run's choice (BF-28), and a
+      // resume picks up each hole's history where it stopped when chunks hear history (BF-15).
       let seeds: import('./crucible/history-seeds.js').HistorySeed[] = [];
-      let history: import('../shared/tts/drama3-history.js').Drama3History | undefined;
+      let drama3Context: import('../shared/tts/drama3-history.js').Drama3Context | undefined;
       if (settings.ttsEngine === 'drama3') {
-        const { isDrama3HistoryChoice, DRAMA3_HISTORY_CHOICES, resolveDrama3History } =
-          await import('../shared/tts/drama3-history.js');
-        const choice = settings.drama3History;
-        if (!isDrama3HistoryChoice(choice)) {
+        const { isDrama3Context, describeDrama3Context } = await import('../shared/tts/drama3-history.js');
+        const stated = settings.drama3Context;
+        if (!isDrama3Context(stated)) {
           throw new Error(
-            `This Drama 3 render does not say what each chunk hears of the book (history: ${DRAMA3_HISTORY_CHOICES.join(', ')}; `
-            + `it said ${JSON.stringify(choice)}). It was queued before History was a narration `
-            + 'setting: remove it and narrate the book again (Continue keeps what is rendered).');
+            'This Drama 3 render does not say how many anchors and history chunks each chunk is fed '
+            + `(each 0 to 3; it said ${JSON.stringify(stated)}). It was queued before Anchors and History `
+            + 'chunks were narration settings: remove it and narrate the book again (Continue keeps what is rendered).');
         }
-        if (choice === 'auto') {
-          // AUTOMATIC IS ASKED OF THE SERVER THAT RENDERS: the anchor clip is that server's.
-          const { voiceAnchorOn } = await import('./crucible/voice-anchor.js');
-          const anchor = await voiceAnchorOn(server, voice);
-          history = resolveDrama3History(choice, anchor !== null);
-          const why = anchor !== null
-            ? `voice "${voice}" has an anchor clip on "${server}"${anchor.seconds !== null ? ` (${anchor.seconds.toFixed(1)} s)` : ''}`
-            : `voice "${voice}" has no anchor clip on "${server}"`;
-          await logger.log('INFO', jobId, `Drama 3 history: Automatic -> "${history}" (${why})`);
-          writeWorkerLog(`[CRUCIBLE] Drama 3 history: Automatic -> "${history}" (${why})`);
-        } else {
-          history = choice;
-        }
+        drama3Context = stated;
+        await logger.log('INFO', jobId, `Drama 3 context: ${describeDrama3Context(stated)}`);
+        writeWorkerLog(`[CRUCIBLE] Drama 3 context: ${describeDrama3Context(stated)}`);
         const { planHistorySeeds } = await import('./crucible/history-seeds.js');
         const rows = await readChapteredChunkTexts(prep);
         seeds = await planHistorySeeds(
-          chunks.map((c) => c.index), (i) => rows[i]?.text, toReadablePath(prep.chaptersDirSentences), history);
+          chunks.map((c) => c.index), (i) => rows[i]?.text, toReadablePath(prep.chaptersDirSentences), drama3Context);
       }
 
       const outcome = await runCrucibleRender({
@@ -4415,7 +4404,7 @@ function startCrucibleGeneration(session: ConversionSession, server: string): vo
         language: settings.language,
         chunks,
         seeds,
-        ...(history === undefined ? {} : { history }),
+        ...(drama3Context === undefined ? {} : { drama3Context }),
         sentencesDir: toReadablePath(prep.chaptersDirSentences),
         onStarted: ({ jobId: crucibleJobId, cancel }) => {
           session.crucibleJobId = crucibleJobId;

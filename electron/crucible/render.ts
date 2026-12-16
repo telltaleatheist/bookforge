@@ -103,7 +103,9 @@ import {
 } from './voice-band';
 import { forgetChunkGuards, type ChunkGuardSummary } from '../chunk-guard-ledger';
 import { historySeedWire, type HistorySeed } from './history-seeds';
-import { DRAMA3_HISTORIES, isDrama3History, type Drama3History } from '../../shared/tts/drama3-history';
+import {
+  describeDrama3Context, drama3ContextWire, isDrama3Context, type Drama3Context,
+} from '../../shared/tts/drama3-history';
 
 /**
  * The name that lands in the `User-Agent`, so a shared server's log says which
@@ -161,10 +163,10 @@ export const CRUCIBLE_RENDER_TAKE = 0;
  * of its own on the server, and history would run across it.
  */
 /*
- * THE BOOK'S HISTORY IS THE RUN'S CHOICE SINCE 2026-12-11 (BF-17). Owen: "i think it sounds
- * significantly better with no history or anchor... add that them as an option in the drama 3
- * narrate settings". It is stated on every job, "none" included, because an absent history is the
- * machine's own `[tts.drama3] history` and not anybody's choice.
+ * THE BOOK'S HISTORY IS THE RUN'S CHOICE SINCE 2026-12-11 (BF-17), and since 2026-12-16 it is two
+ * counts, anchors and history chunks (BF-28, shared/tts/drama3-history.ts). It is stated on every
+ * job, "none" included, because an absent history is the machine's own `[tts.drama3]` default and
+ * not anybody's choice.
  */
 
 export async function submitChapteredRender(
@@ -173,16 +175,16 @@ export async function submitChapteredRender(
     voice: string;
     language: string;
     take: number;
-    /** What each chunk hears of the book: shared/tts/drama3-history.ts. Always sent. */
-    history: Drama3History;
+    /** What each chunk is fed: shared/tts/drama3-history.ts. Always sent. */
+    context: Drama3Context;
     chunks: readonly BookRenderChunk[];
     /** A resume's history seeds (`history-seeds.ts`); none on a fresh render. */
     seeds?: readonly HistorySeed[];
   },
 ): Promise<string> {
-  if (!isDrama3History(job.history)) {
+  if (!isDrama3Context(job.context)) {
     throw new CrucibleRenderRefused('crucible_history_unstated',
-      `a Drama 3 render must state its history (${DRAMA3_HISTORIES.join(', ')}), got ${JSON.stringify(job.history)}; `
+      `a Drama 3 render must state its anchors and history chunks (each 0 to 3), got ${JSON.stringify(job.context)}; `
       + 'an absent one would be the server\'s own default rather than the run\'s choice.');
   }
   const seen = new Set<number>();
@@ -215,7 +217,7 @@ export async function submitChapteredRender(
       language: job.language,
       take: job.take,
       chunks,
-      history: job.history,
+      ...drama3ContextWire(job.context),
       retake: false,
       ...(seeded ? { previous: seeded.previous } : {}),
     },
@@ -701,8 +703,8 @@ export interface RunCrucibleRenderOptions {
   readonly chunks: readonly BookRenderChunk[];
   /** A resume's history seeds, sent only on a chaptered (Drama 3) render (`history-seeds.ts`). */
   readonly seeds?: readonly HistorySeed[];
-  /** A chaptered (Drama 3) render's history: required there, unread otherwise (BF-17). */
-  readonly history?: Drama3History;
+  /** A chaptered (Drama 3) render's anchors and history chunks: required there, unread otherwise (BF-28). */
+  readonly drama3Context?: Drama3Context;
   /** `prepInfo.chaptersDirSentences`. Must already exist — prep makes it. */
   readonly sentencesDir: string;
   /**
@@ -889,15 +891,15 @@ export async function runCrucibleRender(
       if (rendersByChapter(row)) {
         log(`submitting ${options.chunks.length} chunk(s) to crucible "${server}" as voice "${voice}", `
           + `unguarded (Drama 3 renders each chunk once), ${new Set(options.chunks.map((c) => c.chapter)).size} `
-          + `chapter(s) tagged, history "${options.history}"`);
+          + `chapter(s) tagged, ${options.drama3Context ? describeDrama3Context(options.drama3Context) : 'no context stated'}`);
         const seeds = options.seeds ?? [];
         if (seeds.length > 0) {
           const gaps = seeds.filter((s) => s.role === 'previous').map((s) => s.before);
-          log(`resuming with history seeds: ${seeds.some((s) => s.role === 'anchor') ? 'the anchor (chunk 0), ' : ''}`
+          log(`resuming with history seeds: `
             + `${gaps.length} gap seed(s)${gaps.length ? ` before chunk(s) ${gaps.slice(0, 12).join(', ')}${gaps.length > 12 ? ', ...' : ''}` : ''}`);
         }
         jobId = await submitChapteredRender(client, {
-          voice, language, take: CRUCIBLE_RENDER_TAKE, history: options.history as Drama3History,
+          voice, language, take: CRUCIBLE_RENDER_TAKE, context: options.drama3Context as Drama3Context,
           chunks: options.chunks, seeds,
         });
       } else {

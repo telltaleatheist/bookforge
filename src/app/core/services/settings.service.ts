@@ -1,5 +1,5 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
-import { DEFAULT_DRAMA3_HISTORY_CHOICE, type Drama3HistoryChoice } from '@shared/tts/drama3-history';
+import { DEFAULT_DRAMA3_CONTEXT, type Drama3ContextStep } from '@shared/tts/drama3-history';
 import { ElectronService } from './electron.service';
 import {
   AIConfig,
@@ -62,11 +62,12 @@ export interface PipelineDefaults {
   ttsVoice: string;
   ttsSpeed: number;
   /**
-   * Drama 3 chunk history, the narration dialog's last choice (BF-17, @shared/tts/drama3-history).
-   * Named `drama3HistoryChoice` since Automatic arrived (2026-12-12): the earlier key held only
-   * the old default, Off, and is left unread so Automatic is what an unchanged dialog shows.
+   * Drama 3's anchors and history chunks, the narration dialog's last switches (BF-28,
+   * @shared/tts/drama3-history). The older `drama3HistoryChoice` key is left unread: the
+   * dropdown it saved is gone, and the switches start at Owen's 3 and 3.
    */
-  drama3HistoryChoice: Drama3HistoryChoice;
+  drama3Anchors: Drama3ContextStep;
+  drama3HistoryChunks: Drama3ContextStep;
   /** Assembly output: false = audiobook (M4B), true = video. */
   generateVideo: boolean;
   /** RVC voice enhancement: re-render finished narration through an RVC model. */
@@ -137,8 +138,9 @@ export const DEFAULT_PIPELINE_DEFAULTS: PipelineDefaults = {
   ttsEngine: 'higgs',
   ttsVoice: '',
   ttsSpeed: 1.0,
-  // Owen, 2026-12-12: "it should set the anchor as automatic".
-  drama3HistoryChoice: DEFAULT_DRAMA3_HISTORY_CHOICE,
+  // Owen, 2026-12-16: "default is 3 anchors, 3 history chunks".
+  drama3Anchors: DEFAULT_DRAMA3_CONTEXT.anchors,
+  drama3HistoryChunks: DEFAULT_DRAMA3_CONTEXT.historyChunks,
   generateVideo: false,
   rvcEnhancementEnabled: false,
   rvcEnhancementVoiceId: '',

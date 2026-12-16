@@ -51,7 +51,7 @@
  */
 
 import type { ArtifactRef, FoundryJobLineage } from './engine-types';
-import { DRAMA3_HISTORY_CHOICES, isDrama3HistoryChoice, type Drama3HistoryChoice } from '../tts/drama3-history';
+import { isDrama3Context, type Drama3Context } from '../tts/drama3-history';
 import { assertRunnableTtsEngine } from '../tts/engine-caps';
 import { readVoiceIdentity, type VoiceIdentity } from '../crucible/voice-identity';
 
@@ -241,11 +241,11 @@ export interface NarrationRunSettings {
   readonly speed: number;
   readonly workers: number;
   /**
-   * DRAMA 3 ONLY: what each chunk hears of the book while it renders (BF-17,
-   * `shared/tts/drama3-history.ts`). Required for a drama3 run and refused on any
-   * other, so a Drama 3 render never falls to the server's own default.
+   * DRAMA 3 ONLY: how many anchors and history chunks each chunk is fed while it
+   * renders (BF-28, `shared/tts/drama3-history.ts`). Required for a drama3 run and
+   * refused on any other, so a Drama 3 render never falls to the server's own default.
    */
-  readonly drama3History?: Drama3HistoryChoice;
+  readonly drama3Context?: Drama3Context;
   /** The library's audiobooks folder — where the finished M4B is filed. */
   readonly outputDir: string;
   /**
@@ -435,8 +435,8 @@ export interface NarrationTtsConfig {
   readonly outputDir: string;
   readonly skipAssembly: boolean;
   readonly finalDenoise: boolean;
-  /** Drama 3 only — see {@link NarrationRunSettings.drama3History}. */
-  readonly drama3History?: Drama3HistoryChoice;
+  /** Drama 3 only — see {@link NarrationRunSettings.drama3Context}. */
+  readonly drama3Context?: Drama3Context;
   readonly startFresh: boolean;
   /**
    * The user's answer about the cleanup, carried all the way to the door.
@@ -673,13 +673,13 @@ export function requireNarrationRun(
   assertRunnableTtsEngine(settings.ttsEngine);
   // A persisted identity that is not one is refused by name, never read as "any voice by that id".
   readVoiceIdentity(settings.voiceIdentity, `narration of ${book.epubPath}`);
-  if (settings.ttsEngine === 'drama3' && !isDrama3HistoryChoice(settings.drama3History)) {
+  if (settings.ttsEngine === 'drama3' && !isDrama3Context(settings.drama3Context)) {
     throw new Error(
-      `A Drama 3 run must say what each chunk hears of the book (history: ${DRAMA3_HISTORY_CHOICES.join(', ')}); `
-      + `it said ${JSON.stringify(settings.drama3History)}. Choose History in the narration settings.`);
+      'A Drama 3 run must say how many anchors and history chunks each chunk is fed (each 0 to 3); '
+      + `it said ${JSON.stringify(settings.drama3Context)}. Set Anchors and History chunks in the narration settings.`);
   }
-  if (settings.ttsEngine !== 'drama3' && settings.drama3History !== undefined) {
-    throw new Error(`Chunk history is a Drama 3 setting, and this run narrates with ${settings.ttsEngine}.`);
+  if (settings.ttsEngine !== 'drama3' && settings.drama3Context !== undefined) {
+    throw new Error(`Anchors and history chunks are Drama 3 settings, and this run narrates with ${settings.ttsEngine}.`);
   }
   // Checked at RUNTIME as well as in the types, because one caller is an IPC
   // door (main's `bookforge.narrate`, ordered from the hosted Foundry window)
@@ -838,7 +838,7 @@ export function narrationTtsStep(
       fineTuned: settings.voice,
       ...(settings.voiceIdentity === undefined ? {} : { voiceIdentity: settings.voiceIdentity }),
       speed: settings.speed,
-      ...(settings.drama3History === undefined ? {} : { drama3History: settings.drama3History }),
+      ...(settings.drama3Context === undefined ? {} : { drama3Context: settings.drama3Context }),
       enableTextSplitting: true,
       useParallel: true,
       parallelMode: 'sentences',

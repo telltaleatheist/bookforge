@@ -375,8 +375,8 @@ export interface TtsConversionConfig {
   /** Which voice under that id (shared/crucible/voice-identity.ts); absent = by id alone. */
   voiceIdentity?: VoiceIdentity;
   speed: number;
-  /** Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts). */
-  drama3History?: string;
+  /** Drama 3 only: the anchors and history chunks each chunk is fed (BF-28, shared/tts/drama3-history.ts). */
+  drama3Context?: { anchors: number; historyChunks: number };
   enableTextSplitting: boolean;
   outputFilename?: string;
   outputDir?: string;       // Custom output directory (empty = default)

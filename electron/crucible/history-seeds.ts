@@ -14,12 +14,15 @@
  * Each `input` names a job input carrying that take's audio (the FLAC as written). Older servers
  * refuse `before` by name (422), so `previous` is sent only when there are seeds: a fresh render
  * has none and its wire is unchanged.
+ *
+ * Since BF-28 (2026-12-16) a render is anchor+recent or none, so only `previous` seeds are planned:
+ * anchor+recent's anchors are the voice's stored recordings, and an `anchor` seed would replace them.
  */
 
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { RESUME_MIN_BYTES } from '../render-carryover';
-import { seedsBookAnchor, seedsPrevious, type Drama3History } from '../../shared/tts/drama3-history';
+import { seedsPrevious, type Drama3Context } from '../../shared/tts/drama3-history';
 
 export interface HistorySeed {
   readonly role: 'anchor' | 'previous';
@@ -31,9 +34,6 @@ export interface HistorySeed {
   readonly audioPath: string;
 }
 
-/** The book's anchor take: chunk 0, as every Drama 3 book render has made it. */
-export const ANCHOR_CHUNK = 0;
-
 async function rendered(file: string): Promise<boolean> {
   try {
     return (await fs.stat(file)).size > RESUME_MIN_BYTES;
@@ -43,20 +43,20 @@ async function rendered(file: string): Promise<boolean> {
 }
 
 /**
- * The seeds a job of `jobIndices` needs under `history` (BF-17): for anchor+previous, the book's
- * anchor when chunk 0 is not in the job and has audio; for a mode that hears the chunk before, one
- * previous seed per gap start whose preceding chunk has audio. A chunk with no text or no audio is
- * not seeded (Crucible primes that lane without it). Empty for "none" and "anchor" (the voice's
- * stored clip is on the server), and for a job that starts the book with no gaps.
+ * The seeds a job of `jobIndices` needs under `context` (BF-28): when chunks hear history, one
+ * previous seed per gap start whose preceding chunk has audio, which Crucible primes that run's
+ * recent takes with (anchor+recent, 3.11.90). A chunk with no text or no audio is not seeded
+ * (Crucible starts that run without it). Empty when history chunks is 0 (the anchors are the
+ * voice's stored recordings on the server, never seeded), and for a job with no gaps.
  */
 export async function planHistorySeeds(
   jobIndices: readonly number[],
   textOf: (index: number) => string | undefined,
   sentencesDir: string,
-  history: Drama3History,
+  context: Drama3Context,
 ): Promise<HistorySeed[]> {
   const inJob = new Set(jobIndices);
-  if (inJob.size === 0 || !seedsPrevious(history)) return [];
+  if (inJob.size === 0 || !seedsPrevious(context)) return [];
   const seeds: HistorySeed[] = [];
   const seedOf = async (from: number, role: HistorySeed['role'], before?: number): Promise<void> => {
     const text = textOf(from);
@@ -64,7 +64,6 @@ export async function planHistorySeeds(
     if (!text || !text.trim() || !(await rendered(audioPath))) return;
     seeds.push({ role, ...(before !== undefined ? { before } : {}), from, text, audioPath });
   };
-  if (seedsBookAnchor(history) && !inJob.has(ANCHOR_CHUNK)) await seedOf(ANCHOR_CHUNK, 'anchor');
   for (const index of [...inJob].sort((a, b) => a - b)) {
     if (index > 0 && !inJob.has(index - 1)) await seedOf(index - 1, 'previous', index);
   }

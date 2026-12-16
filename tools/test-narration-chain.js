@@ -412,23 +412,25 @@ test('AN ENGINE THIS BUILD CANNOT RENDER is refused before anything is queued', 
     () => buildNarrationSteps(BOOK, settings({ ttsEngine: 'nosuchengine' }), stages()),
     /Unknown TTS engine "nosuchengine"/);
 });
-// ── Drama 3 chunk history (BF-17) ──────────────────────────────────────────
+// ── Drama 3 anchors and history chunks (BF-28) ─────────────────────────────
 
-test('DRAMA 3 HISTORY: the run\'s choice rides the tts step, "none" included', () => {
-  for (const history of ['auto', 'none', 'anchor', 'previous', 'anchor+previous']) {
-    const steps = buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3', drama3History: history }), stages());
+test('DRAMA 3 CONTEXT: the run\'s two switches ride the tts step, 0 and 0 included', () => {
+  for (const context of [{ anchors: 3, historyChunks: 3 }, { anchors: 0, historyChunks: 0 }, { anchors: 1, historyChunks: 2 }]) {
+    const steps = buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3', drama3Context: context }), stages());
     const tts = steps.find((s) => s.type === 'tts-conversion');
-    assert.strictEqual(tts.config.drama3History, history);
+    assert.deepStrictEqual(tts.config.drama3Context, context);
   }
 });
 
-test('DRAMA 3 HISTORY: a Drama 3 run that states none is refused by name; a Higgs run never carries one', () => {
+test('DRAMA 3 CONTEXT: a Drama 3 run that states none (or a bad one) is refused by name; a Higgs run never carries one', () => {
   assert.throws(() => buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3' }), stages()),
-    /A Drama 3 run must say what each chunk hears/);
-  assert.throws(() => buildNarrationSteps(BOOK, settings({ drama3History: 'none' }), stages()),
-    /Chunk history is a Drama 3 setting/);
+    /A Drama 3 run must say how many anchors and history chunks/);
+  assert.throws(() => buildNarrationSteps(BOOK, settings({ ttsEngine: 'drama3', voice: 'deathstalker-drama3', drama3Context: { anchors: 5, historyChunks: 3 } }), stages()),
+    /A Drama 3 run must say how many anchors and history chunks/);
+  assert.throws(() => buildNarrationSteps(BOOK, settings({ drama3Context: { anchors: 3, historyChunks: 3 } }), stages()),
+    /are Drama 3 settings/);
   const higgs = buildNarrationSteps(BOOK, settings(), stages()).find((s) => s.type === 'tts-conversion');
-  assert.ok(!('drama3History' in higgs.config));
+  assert.ok(!('drama3Context' in higgs.config));
 });
 
 // ── run ─────────────────────────────────────────────────────────────────────

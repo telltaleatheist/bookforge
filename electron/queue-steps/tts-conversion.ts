@@ -159,8 +159,8 @@ interface TtsConfig {
   /** Which voice under that id (`shared/crucible/voice-identity.ts`); absent = by id alone. */
   voiceIdentity?: VoiceIdentity;
   speed: number;
-  /** Drama 3 only: what each chunk hears of the book (BF-17, shared/tts/drama3-history.ts). */
-  drama3History?: string;
+  /** Drama 3 only: the anchors and history chunks each chunk is fed (BF-28, shared/tts/drama3-history.ts). */
+  drama3Context?: import('../../shared/tts/drama3-history').Drama3Context;
   enableTextSplitting: boolean;
   outputFilename?: string;
   outputDir?: string;
@@ -414,7 +414,7 @@ export const ttsConversionStep: StepModule = {
         fineTuned: config.fineTuned,
         ...(config.voiceIdentity === undefined ? {} : { voiceIdentity: config.voiceIdentity }),
         speed: config.speed,
-        ...(config.drama3History === undefined ? {} : { drama3History: config.drama3History }),
+        ...(config.drama3Context === undefined ? {} : { drama3Context: config.drama3Context }),
         enableTextSplitting: config.enableTextSplitting,
         sentencePerParagraph: config.sentencePerParagraph,
         skipHeadings: config.skipHeadings,

@@ -489,8 +489,10 @@ def cmd_tts(args):
     # The batch adapter defaults to orpheus; naming it is what lets --engine higgs
     # reach the bridge.
     cmd += ["--engine", args.engine]
-    if args.drama3_history:
-        cmd += ["--drama3-history", args.drama3_history]
+    if args.drama3_anchors is not None:
+        cmd += ["--drama3-anchors", str(args.drama3_anchors)]
+    if args.drama3_history_chunks is not None:
+        cmd += ["--drama3-history-chunks", str(args.drama3_history_chunks)]
     if input_path:
         cmd += ["--input", input_path]
     if args.text:
@@ -699,8 +701,10 @@ def _audiobook_spawn(args, assemble_only):
                  "it means nothing without --as-new-version")
         _require(bool(args.voice), "--voice <id> is required for --audiobook")
         cmd += ["--engine", args.engine, "--voice", args.voice]
-        if args.drama3_history:
-            cmd += ["--drama3-history", args.drama3_history]
+        if args.drama3_anchors is not None:
+            cmd += ["--drama3-anchors", str(args.drama3_anchors)]
+        if args.drama3_history_chunks is not None:
+            cmd += ["--drama3-history-chunks", str(args.drama3_history_chunks)]
         override = _higgs_override(args, door="audiobook")
         if override:
             cmd += ["--higgs-override", json.dumps(override, sort_keys=True)]
@@ -2002,7 +2006,7 @@ the book the app ships.""",
             "--min-p", "--top-k", "--rep-penalty", "--safe-band", "--max-chars",
             "--batch-width", "--mem-budget-gb", "--as-chunks", "--max-chunks",
             "--keep-sentences", "--keep-session", "--skip-text-cleanup",
-            "--conda-env", "--crucible-server", "--drama3-history",
+            "--conda-env", "--crucible-server", "--drama3-anchors", "--drama3-history-chunks",
         ],
         "refuses": [
             ("--mode", "'streaming' drove the DELETED 8766 speak relay; speech for an "
@@ -2052,7 +2056,8 @@ its canonical project location, so there is no --out. It RESUMES by default —
             "--tier", "--sentence-gap", "--temperature", "--top-p", "--min-p", "--top-k",
             "--rep-penalty", "--safe-band", "--max-chars", "--batch-width", "--mem-budget-gb",
             "--fresh", "--skip-text-cleanup", "--keep-session", "--de-ring", "--assembly-gap",
-            "--final-denoise", "--no-final-denoise", "--conda-env", "--drama3-history",
+            "--final-denoise", "--no-final-denoise", "--conda-env", "--drama3-anchors",
+            "--drama3-history-chunks",
         ],
         "refuses": [
             ("--max-chunks", "a capped book is not an audiobook: it would be filed in the "
@@ -3017,15 +3022,14 @@ def _flag_registry():
                         "BookForge keeps no voice catalog). An id no enabled server lists is refused "
                         "by name.",
                    metavar="ID")
-    p.add_argument("--drama3-history", dest="drama3_history",
-                   choices=["auto", "none", "anchor", "previous", "anchor+previous"],
-                   help="--engine drama3 only: what each chunk hears while it renders, the narration "
-                        "dialog's History (BF-17). auto (the default, as in the dialog) = the voice's "
-                        "anchor clip when the rendering server has one, else none; none = every chunk "
-                        "on its own; anchor = the voice's stored anchor clip; previous = the chunk "
-                        "before; anchor+previous = the book's anchor take and the chunk before. "
-                        "Refused on any other engine.",
-                   metavar="MODE")
+    # BF-28: the narration dialog's Anchors and History chunks switches. Both 0 = each chunk alone.
+    p.add_argument("--drama3-anchors", dest="drama3_anchors", type=int, choices=[0, 1, 2, 3],
+                   help="drama3: real narrator recordings per chunk, 0-3 (default 3)",
+                   metavar="N")
+    p.add_argument("--drama3-history-chunks", dest="drama3_history_chunks", type=int,
+                   choices=[0, 1, 2, 3],
+                   help="drama3: chunks just rendered fed to each chunk, 0-3 (default 3)",
+                   metavar="N")
     p.add_argument("--voice-token", dest="voice_token", help="prompt token override (tts mode only)",
                    metavar="TOKEN")
     p.add_argument("--model-dir", dest="model_dir",

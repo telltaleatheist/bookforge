@@ -357,19 +357,25 @@ async function main() {
     speed: 1.0,
     enableTextSplitting: false,
   };
-  // --drama3-history: the narration dialog's History (BF-17), Drama 3 only. Unstated is Automatic,
-  // the dialog's default; the bridge resolves it against the server that renders.
+  // --drama3-anchors / --drama3-history-chunks: the narration dialog's two switches (BF-28), Drama 3
+  // only, each 0 to 3. Unstated is the dialog's default, 3 and 3.
   {
-    const stated = args['drama3-history'];
-    if (stated !== undefined && stated !== true && engine !== 'drama3') {
-      throw new Error(`--drama3-history is a Drama 3 setting, and this render uses --engine ${engine}.`);
+    const named = { anchors: args['drama3-anchors'], historyChunks: args['drama3-history-chunks'] };
+    if ((named.anchors !== undefined || named.historyChunks !== undefined) && engine !== 'drama3') {
+      throw new Error(`--drama3-anchors and --drama3-history-chunks are Drama 3 settings, and this render uses --engine ${engine}.`);
     }
     if (engine === 'drama3') {
-      const history = stated === undefined ? 'auto' : stated;
-      if (!['auto', 'none', 'anchor', 'previous', 'anchor+previous'].includes(history)) {
-        throw new Error(`--drama3-history must be auto, none, anchor, previous or anchor+previous, got: ${history}`);
-      }
-      settings.drama3History = history;
+      const step = (flag, value) => {
+        if (value === undefined) return 3;
+        if (typeof value !== 'string' || !/^[0-3]$/.test(value)) {
+          throw new Error(`--${flag} must be 0, 1, 2 or 3, got: ${value === true ? 'nothing' : value}`);
+        }
+        return Number(value);
+      };
+      settings.drama3Context = {
+        anchors: step('drama3-anchors', named.anchors),
+        historyChunks: step('drama3-history-chunks', named.historyChunks),
+      };
     }
   }
   if (args['model-dir']) {

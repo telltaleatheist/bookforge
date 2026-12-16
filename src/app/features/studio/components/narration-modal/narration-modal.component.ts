@@ -129,8 +129,7 @@ import {
 import type { NarrationEntryContext } from '../../services/narration-dialog.service';
 import type { TTSEngine } from '@shared/tts/engine-caps';
 import {
-  DEFAULT_DRAMA3_HISTORY_CHOICE, DRAMA3_HISTORY_CHOICES, DRAMA3_HISTORY_LABELS, isDrama3HistoryChoice,
-  type Drama3HistoryChoice,
+  DEFAULT_DRAMA3_CONTEXT, DRAMA3_CONTEXT_STEPS, isDrama3ContextStep, type Drama3ContextStep,
 } from '@shared/tts/drama3-history';
 import {
   voiceOffer, refuseVoiceChoice, offerCarries, resolveVoiceChoice, shownVoiceValue,
@@ -415,21 +414,33 @@ function fileName(fullPath: string): string {
               </div>
 
               <!--
-                DRAMA 3 CHUNK HISTORY (BF-17). Owen, 2026-12-11: "i think it sounds
-                significantly better with no history or anchor... add that them as an
-                option in the drama 3 narrate settings". Stated on every Drama 3 job,
-                Off included: an unstated one is the server's own default.
+                DRAMA 3 ANCHORS AND HISTORY CHUNKS (BF-28). Owen, 2026-12-16: "history
+                gets a switch with 0/1/2/3, and anchor gets the same. default is 3
+                anchors, 3 history chunks". Stated on every Drama 3 job, 0 and 0
+                included: an unstated one is the server's own default.
               -->
               @if (engine() === 'drama3') {
                 <div class="nm-field">
-                  <label class="nm-label">History</label>
-                  <desktop-select
-                    [options]="drama3HistoryOptions"
-                    [disabled]="!narrate()"
-                    [ngModel]="drama3History()"
-                    (ngModelChange)="drama3History.set($event)"
-                  />
-                  <p class="nm-hint">What each chunk hears while it renders. Automatic uses the voice's anchor clip (a real recording of the narrator) on the server that renders, or Off when that server has none.</p>
+                  <label class="nm-label" id="nm-d3-anchors">Anchors</label>
+                  <div class="nm-steps" role="group" aria-labelledby="nm-d3-anchors">
+                    @for (n of drama3Steps; track n) {
+                      <button type="button" class="nm-step" [class.on]="drama3Anchors() === n"
+                              [attr.aria-pressed]="drama3Anchors() === n" [disabled]="!narrate()"
+                              (click)="drama3Anchors.set(n)">{{ n }}</button>
+                    }
+                  </div>
+                  <p class="nm-hint">How many of the voice's real recordings of the narrator each chunk hears.</p>
+                </div>
+                <div class="nm-field">
+                  <label class="nm-label" id="nm-d3-history">History chunks</label>
+                  <div class="nm-steps" role="group" aria-labelledby="nm-d3-history">
+                    @for (n of drama3Steps; track n) {
+                      <button type="button" class="nm-step" [class.on]="drama3HistoryChunks() === n"
+                              [attr.aria-pressed]="drama3HistoryChunks() === n" [disabled]="!narrate()"
+                              (click)="drama3HistoryChunks.set(n)">{{ n }}</button>
+                    }
+                  </div>
+                  <p class="nm-hint">How many of the chunks just rendered each chunk hears after them. 0 and 0 renders every chunk on its own, fastest.</p>
                 </div>
               }
 
@@ -837,6 +848,19 @@ function fileName(fullPath: string): string {
     .nm-field:first-child { margin-top: 8px; }
     .nm-label { font-size: 0.78rem; font-weight: 600; }
     .nm-hint { font-size: 0.72rem; color: var(--text-secondary); line-height: 1.45; margin: 0; }
+    .nm-steps {
+      display: inline-flex; align-self: flex-start; overflow: hidden;
+      border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-surface);
+    }
+    .nm-step {
+      font-family: inherit; font-size: 0.75rem; font-weight: 600; min-width: 34px; padding: 4px 10px;
+      border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+    }
+    .nm-step + .nm-step { border-left: 1px solid var(--border-default); }
+    .nm-step:hover:not(:disabled) { color: var(--text-primary); }
+    .nm-step:disabled { cursor: default; opacity: 0.55; }
+    .nm-step.on { background: var(--accent-subtle); color: var(--accent); }
+    .nm-step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     /* Start over deletes rendered audio, so it says so in a colour that
        is not the same grey as every other hint in the dialog. */
     .nm-hint.warn { color: var(--warning, #f59e0b); }
@@ -1082,11 +1106,13 @@ export class NarrationModalComponent {
    */
   private readonly voiceChosen = signal(false);
   readonly speed = signal(this.defaults.ttsSpeed);
-  /** Drama 3 only: what each chunk hears (BF-17). A saved value that is not a choice is Automatic. */
-  readonly drama3History = signal<Drama3HistoryChoice>(
-    isDrama3HistoryChoice(this.defaults.drama3HistoryChoice)
-      ? this.defaults.drama3HistoryChoice : DEFAULT_DRAMA3_HISTORY_CHOICE);
-  readonly drama3HistoryOptions = DRAMA3_HISTORY_CHOICES.map((value) => ({ value, label: DRAMA3_HISTORY_LABELS[value] }));
+  /** Drama 3 only: anchors and history chunks each chunk is fed (BF-28). A saved value that is not a step is the default. */
+  readonly drama3Steps = DRAMA3_CONTEXT_STEPS;
+  readonly drama3Anchors = signal<Drama3ContextStep>(
+    isDrama3ContextStep(this.defaults.drama3Anchors) ? this.defaults.drama3Anchors : DEFAULT_DRAMA3_CONTEXT.anchors);
+  readonly drama3HistoryChunks = signal<Drama3ContextStep>(
+    isDrama3ContextStep(this.defaults.drama3HistoryChunks)
+      ? this.defaults.drama3HistoryChunks : DEFAULT_DRAMA3_CONTEXT.historyChunks);
   /*
    * ONE, ALWAYS, AND NO LONGER A CONTROL — see the Reading tab's comment where
    * the slider was. The render's batch width belongs to the machine holding the
@@ -1940,7 +1966,8 @@ export class NarrationModalComponent {
       // The Crucible id alone: a saved voice is resolved against the servers' answer next time.
       ttsVoice: this.chosenVoice().voice,
       ttsSpeed: this.speed(),
-      drama3HistoryChoice: this.drama3History(),
+      drama3Anchors: this.drama3Anchors(),
+      drama3HistoryChunks: this.drama3HistoryChunks(),
       rvcEnhancementEnabled: this.rvcEnabled(),
       rvcEnhancementVoiceId: this.rvcVoiceId(),
     });
@@ -2077,8 +2104,10 @@ export class NarrationModalComponent {
         voice: this.chosenVoice().voice,
         ...(this.chosenVoice().identity !== undefined ? { voiceIdentity: this.chosenVoice().identity! } : {}),
         speed: this.speed(),
-        // Drama 3 only, and always stated there (BF-17).
-        ...(this.engine() === 'drama3' ? { drama3History: this.drama3History() } : {}),
+        // Drama 3 only, and always stated there (BF-28).
+        ...(this.engine() === 'drama3'
+          ? { drama3Context: { anchors: this.drama3Anchors(), historyChunks: this.drama3HistoryChunks() } }
+          : {}),
         // ONE, ALWAYS — the slider that set it went on 2026-09-19 (see `workers`).
         workers: this.workers(),
         // Non-null by `refusal()`, which `submitDisabled` gates on: a run with

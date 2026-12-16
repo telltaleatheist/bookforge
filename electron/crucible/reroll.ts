@@ -135,7 +135,9 @@ import { CrucibleRenderNotDone, downloadRenderArtifacts } from './render-artifac
 import type { ChunkGuardSummary } from '../chunk-guard-ledger';
 import type { VenueHost } from './generation-venue';
 import { venueForRunStep, type RunVenue, type StepVenue } from './step-venue';
-import { resolveDrama3History, type Drama3History } from '../../shared/tts/drama3-history';
+import {
+  DEFAULT_DRAMA3_CONTEXT, describeDrama3Context, type Drama3Context,
+} from '../../shared/tts/drama3-history';
 
 /** A re-roll this door cannot ask a Crucible for, named. */
 export class CrucibleRerollRefused extends Error {
@@ -392,12 +394,13 @@ export async function runCrucibleReroll(
     );
   }
 
-  // A DRAMA 3 RE-ROLL HEARS WHAT AUTOMATIC WOULD GIVE THE BOOK (BF-17): the voice's stored anchor
-  // clip on this server when it has one, else nothing. Each sentence renders on its own either way.
-  let drama3History: Drama3History = 'none';
+  // A DRAMA 3 RE-ROLL IS FED THE VOICE'S ANCHORS AND NO HISTORY (BF-28): the default anchor count
+  // when the voice has stored recordings on this server, else nothing. These are scattered
+  // sentences, so no generated take is history for another.
+  let drama3Context: Drama3Context = { anchors: 0, historyChunks: 0 };
   if (retakeBand === null) {
-    drama3History = resolveDrama3History('auto', voiceRow.anchor !== null);
-    log(`crucible "${server}": Drama 3 re-roll history "${drama3History}"`);
+    if (voiceRow.anchor !== null) drama3Context = { anchors: DEFAULT_DRAMA3_CONTEXT.anchors, historyChunks: 0 };
+    log(`crucible "${server}": Drama 3 re-roll with ${describeDrama3Context(drama3Context)}`);
   }
 
   const total = options.chunks.length * takes;
@@ -424,15 +427,15 @@ export async function runCrucibleReroll(
     try {
       // eslint-disable-next-line no-await-in-loop -- takes are serial: one exclusive lane at a time
       // A DRAMA 3 RE-ROLL RENDERS EACH SENTENCE ON ITS OWN, a chapter of its own and no generated
-      // take as history: these are scattered sentences. It hears the voice's anchor clip when the
-      // server has one (`drama3History`, above), the way an Automatic book does.
+      // take as history: these are scattered sentences. It is fed the voice's anchors when the
+      // server has them (`drama3Context`, above).
       // `retakeBand` is null exactly for such a voice (above), which is what lets the guarded arm below take it as given.
       jobId = retakeBand === null
         ? await submitChapteredRender(client, {
           voice,
           language: options.language.trim(),
           take: rung,
-          history: drama3History,
+          context: drama3Context,
           chunks: options.chunks.map((chunk) => ({ index: chunk.index, text: chunk.text, chapter: chunk.index })),
         })
         : await client.render({
