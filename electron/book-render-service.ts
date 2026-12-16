@@ -28,6 +28,7 @@ import { getActiveEngine, getDefaultStreamVoice, getSelectedEngineName } from '.
 import type { StreamingEngine } from './streaming-engine';
 import { atomicWriteFile, getProjectPath, registerAudiobookOutput } from './manifest-service';
 import { embedAndVerifyVtt } from './metadata-tools';
+import { renderLabel } from './audiobook-variant-filing';
 import { splitForTts } from '../shared/listen-text/segment';
 // PUNCTUATION ONLY, the streaming path's share of the narration text pass.
 // This is the whole-book render the same bookshelf reader plays from, so its
@@ -1186,7 +1187,10 @@ class BookRenderService {
       } finally {
         await fs.rm(tmpVtt, { force: true }).catch(() => { /* ignore */ });
       }
-      await registerAudiobookOutput(m4bPath, { professionallyRead: false });
+      const voice = job.state.voice || getDefaultStreamVoice();
+      await registerAudiobookOutput(m4bPath, {
+        professionallyRead: false, narrator: voice, label: renderLabel(job.state.engine, voice),
+      });
 
       // DONE IS THE LAST THING WRITTEN, because `done` is what refuses to run
       // the job again: both start() and runLoops require `!done`. It used to be

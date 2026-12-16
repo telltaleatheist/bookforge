@@ -49,6 +49,29 @@ import * as manifestService from './manifest-service';
 import { getRvcVoiceById } from './rvc-models';
 import type { ProjectVariant } from './manifest-types';
 
+/** The names a render's engine is shown by, keyed by every spelling the doors carry. */
+const ENGINE_NAMES: Readonly<Record<string, string>> = {
+  orpheus: 'Orpheus',
+  higgs: 'Higgs',
+  'higgs-v3': 'Higgs',
+  drama3: 'Drama 3',
+};
+
+/**
+ * WHAT A RENDER IS CALLED BESIDE THE BOOK'S OTHER READINGS: its engine and its
+ * voice, e.g. "Drama 3 · deathstalker". Owen (2026-12-15) narrated Deathstalker
+ * with Higgs and then Drama 3 to compare them; both use the deathstalker voice,
+ * so the voice alone would not tell the two versions apart. Undefined when the
+ * render names neither, and an engine nobody has a name for is shown as spelled.
+ */
+export function renderLabel(engine: string | undefined, voice: string | undefined): string | undefined {
+  const e = (engine || '').trim();
+  const shown = e ? (ENGINE_NAMES[e.toLowerCase()] ?? e) : '';
+  const v = (voice || '').trim();
+  const label = [shown, v].filter(Boolean).join(' · ');
+  return label || undefined;
+}
+
 /** The variant id an RVC re-render of this project's sentences is filed under. */
 export function rvcVariantId(voiceId: string): string {
   return `rvc:${voiceId}`;

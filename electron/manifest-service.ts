@@ -5899,9 +5899,61 @@ function keepDisplacedHumanRecording(manifest: ProjectManifest, newM4bRel: strin
   ];
 }
 
+/**
+ * Before `outputs.audiobook` is pointed at a new file: if it currently names a
+ * RENDER at a different path whose file is still on disk, give that render a
+ * version of its own, so the new audiobook is ADDED to the book's versions
+ * instead of taking the old one's row.
+ *
+ * Owen, 2026-12-15: "if i generate a new book, but an ai generated book already
+ * exists in the list, it doesnt delete the old one, it just adds the new one to
+ * the list of audiobook versions" (to compare Higgs Deathstalker with Drama 3).
+ * The old FILE was already kept (output-naming.ts gives the new one a ` (2)`
+ * name), but its record was not: the fold in getVariants reconciles the slot's
+ * row to whatever outputs.audiobook names, so the old reading vanished from the
+ * list while its m4b sat in output/.
+ *
+ * The full list is written back (the idiom every variant writer uses), with the
+ * old reading's row moved off the slot id onto `render:<uuid>`. A random id, not
+ * a derived one like `rvc:<voice>`: every run is a take Owen asked to keep, and
+ * the versions page deletes the ones he does not want. Its label is the one it
+ * was rendered under, else its narrator, else its date; the versions page can
+ * rename it. Returns whether a render was kept.
+ */
+function keepDisplacedRender(manifest: ProjectManifest, projectDir: string, newM4bRel: string): boolean {
+  const current = manifest.outputs?.audiobook;
+  if (!current?.path || current.professionallyRead === true) return false;
+  const norm = (p: string): string => p.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
+  if (norm(current.path) === norm(newM4bRel)) return false;
+  // A record whose file is gone has nothing left to compare; it is let go, as before.
+  if (!fs.existsSync(path.join(projectDir, ...current.path.split('/')))) return false;
+  const listed = getVariants(manifest).variants;
+  const row = listed.find((v) => v.kind === 'audiobook' && norm(v.path) === norm(current.path));
+  // Only the slot's own row moves. Any other id is already a version of its own,
+  // and a row getVariants stamps as human is keepDisplacedHumanRecording's.
+  if (!row || (row.id !== 'audiobook' && row.id !== OUTPUT_SLOT_VARIANT_ID) || row.professionallyRead) return false;
+  const label = row.descriptor?.trim() || current.label?.trim() || row.metadata?.narrator?.trim()
+    || `earlier reading, ${(current.completedAt || row.addedAt || '').slice(0, 10) || 'undated'}`;
+  manifest.variants = listed.map((v) => (v === row
+    ? {
+      ...v,
+      id: `render:${crypto.randomUUID()}`,
+      descriptor: label,
+      metadata: { ...v.metadata },
+      professionallyRead: false,
+    }
+    : v));
+  return true;
+}
+
 export async function registerAudiobookOutput(
   m4bAbsPath: string,
-  opts?: { narrator?: string; professionallyRead?: boolean },
+  opts?: {
+    narrator?: string;
+    professionallyRead?: boolean;
+    /** This render's engine and voice (audiobook-variant-filing.renderLabel). */
+    label?: string;
+  },
 ): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
   const outputDir = path.dirname(m4bAbsPath);
   const projectDir = path.dirname(outputDir);
@@ -5917,11 +5969,15 @@ export async function registerAudiobookOutput(
 
   return modifyManifest(projectId, (manifest) => {
     if (!manifest.outputs) manifest.outputs = {};
+    const keptRender = keepDisplacedRender(manifest, projectDir, m4bRel);
     keepDisplacedHumanRecording(manifest, m4bRel);
     manifest.outputs.audiobook = {
       ...manifest.outputs.audiobook,
       path: m4bRel,
       completedAt: new Date().toISOString(),
+      // Set, never inherited: the spread above would otherwise hand the previous
+      // reading's engine and voice to this one.
+      label: opts?.label?.trim() || undefined,
       // Embed-only model: the transcript lives INSIDE the m4b (subtitle track), never
       // a sidecar. ALWAYS clear vttPath (undefined drops the key on serialize) — the
       // player extracts the embedded track directly. This deliberately does NOT adopt
@@ -5937,9 +5993,22 @@ export async function registerAudiobookOutput(
     // also holds the voice) is deleted. Never overrides a narrator already set at
     // the project level or the audiobook override (user metadata / imported tag).
     const voice = (opts?.narrator || '').trim();
-    if (voice && manifest.metadata && !manifest.metadata.narrator && !manifest.metadata.audiobook?.narrator) {
+    if (keptRender && manifest.metadata?.audiobook) {
+      // The audiobook-level narrator described the reading that just became a
+      // version of its own, which keeps a copy on its row; it is this one's now,
+      // or nobody's when this run names no voice.
+      if (voice) manifest.metadata.audiobook.narrator = voice;
+      else delete manifest.metadata.audiobook.narrator;
+    } else if (voice && manifest.metadata && !manifest.metadata.narrator && !manifest.metadata.audiobook?.narrator) {
       if (!manifest.metadata.audiobook) manifest.metadata.audiobook = {};
       manifest.metadata.audiobook.narrator = voice;
+    }
+    if (keptRender) {
+      // Two readings now sit side by side, so the new one carries its label too.
+      const listed = getVariants(manifest).variants;
+      const label = manifest.outputs.audiobook.label;
+      manifest.variants = listed.map((v) => (
+        label && v.kind === 'audiobook' && v.path === m4bRel ? { ...v, descriptor: label } : v));
     }
     delete manifest.sortOrder;  // Bump to top of "recent" sort (matches link-audio).
   });

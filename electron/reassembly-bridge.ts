@@ -17,7 +17,7 @@ import { renameWithRetry, unlinkWithRetry, isTransientFsError, renameSyncWithRet
 import { uniqueOutputStem, uniqueOutputPath } from './output-naming';
 import { getReassemblyLogger } from './rolling-logger';
 import * as manifestService from './manifest-service';
-import { renderBesideRecordingFilename, registerRvcAudiobookVariant, resolveRvcVariantFiling } from './audiobook-variant-filing';
+import { renderBesideRecordingFilename, renderLabel, registerRvcAudiobookVariant, resolveRvcVariantFiling } from './audiobook-variant-filing';
 import { sumFlacDurationsSeconds } from './flac-duration';
 import { regenerateBoundSidecars } from './sidecar-migration';
 import { StageTracker, type StageSpec, type JobStageProgress } from './job-stages';
@@ -1093,9 +1093,11 @@ export async function startReassembly(
    * BEFORE any of that, not after — the same rule the variant filing above
    * follows, and for the same reason.
    */
-  // Asked for its refusal only: assembly is the TypeScript door, which reads the engine itself.
+  // Asked for its refusal, and kept for the name the finished audiobook is
+  // listed under beside the book's other readings (renderLabel).
+  let sessionEngine: string;
   try {
-    await narratorEngineForSession(config.processDir);
+    sessionEngine = await narratorEngineForSession(config.processDir);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     reassemblyLog.error('Reassembly refused', { jobId, error });
@@ -2549,7 +2551,14 @@ export async function startReassembly(
               year: config.metadata?.year,
               coverPath: config.metadata?.coverPath,
             })
-            : await manifestService.registerAudiobookOutput(outputPath, { professionallyRead: false });
+            : await (() => {
+              const voice = sessionState?.higgs_voice || sessionState?.voice || sessionState?.custom_model;
+              return manifestService.registerAudiobookOutput(outputPath, {
+                professionallyRead: false,
+                narrator: voice,
+                label: renderLabel(sessionEngine, voice),
+              });
+            })();
           if (reg.skipped) {
             reassemblyLog.warn('Audiobook not registered in manifest (outside library)', { jobId, outputPath });
           } else if (!reg.success) {

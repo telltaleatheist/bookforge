@@ -682,6 +682,13 @@ export interface AudiobookOutput {
   duration?: number;          // Duration in seconds
   completedAt?: string;
   professionallyRead?: boolean;  // user-settable "professionally read" flag
+  /**
+   * What tells this render apart from the book's other readings: its engine and
+   * voice, e.g. "Drama 3 · deathstalker" (audiobook-variant-filing.renderLabel).
+   * Written by each render that knows them; read when a later render is filed
+   * beside this one, to name the version this one becomes.
+   */
+  label?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
