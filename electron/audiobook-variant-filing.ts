@@ -106,7 +106,7 @@ export function rvcVariantOutputFilename(baseFilename: string, voiceLabel: strin
  * The name of a RENDER filed beside a human recording: the book's audiobook
  * filename with the narrating voice appended, the same composition an RVC
  * version gets. It exists so the two versions never share a filename — see
- * manifest-service.humanRecordingHoldsBaseSlot for why that matters to the
+ * manifest-service.projectHasHumanRecording for why that matters to the
  * phone. `voice` is the session's voice id (deathstalker, tara, ...); refused
  * by name when the session records none, because a version nobody can name is
  * a version nobody can tell from the recording.

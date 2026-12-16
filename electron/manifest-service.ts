@@ -832,22 +832,27 @@ export function isHumanRecordingRow(v: { path: string; professionallyRead?: bool
 }
 
 /**
- * Does a human recording hold this project's base audiobook slot?
+ * Does this project hold a human recording, under ANY id?
  *
  * Asked BEFORE a render is filed, by the assembly, because the answer decides
- * the render's NAME. When it is true, the render is folded in beside the
- * recording as a second version (getVariants, below) — and a second version
- * must not carry the recording's filename: the Bookshelf app identifies an
+ * the render's NAME. When it is true, the render is filed beside the recording
+ * as a second version — and a second version must not carry the recording's
+ * filename: the Bookshelf app identifies an
  * audiobook by `<projectId>/<filename>` (projects/bookshelf/src/app/shared/
  * audio-identity.ts, deliberately blind to archive/ vs output/), so a render
  * named exactly like the recording IS the recording to the phone — one download
  * slot, one resume position, one badge, and a tap that plays whichever file the
  * cache held. Owen, 2026-09-07, Mutineers' Moon: the deathstalker render played
  * where the professionally-read book was expected.
+ *
+ * Any id, not only 'audiobook' (2026-12-15): it used to ask only about the row
+ * holding the 'audiobook' id, and a recording imported as a version of its own
+ * carries a UUID. Deathstalker (1995) holds two such recordings in archive/, so
+ * its Drama 3 render took the base name and is, to the phone, the Defiance
+ * Audio recording beside it.
  */
-export function humanRecordingHoldsBaseSlot(manifest: ProjectManifest): boolean {
-  const holder = (manifest.variants || []).find((v) => v.id === 'audiobook' && v.kind === 'audiobook');
-  return !!holder && isHumanRecordingRow(holder);
+export function projectHasHumanRecording(manifest: ProjectManifest): boolean {
+  return getVariants(manifest).variants.some((v) => v.kind === 'audiobook' && isHumanRecordingRow(v));
 }
 
 export function getVariants(manifest: ProjectManifest): { variants: ProjectVariant[]; primaryVariantId?: string } {

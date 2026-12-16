@@ -2074,14 +2074,14 @@ export async function startReassembly(
         // A RENDER BESIDE A HUMAN RECORDING IS NAMED AFTER ITS VOICE. The fold in
         // manifest-service files it as a second version; this gives that version a
         // filename of its own, which is what keeps it a separate download and a
-        // separate resume position on the phone (humanRecordingHoldsBaseSlot).
+        // separate resume position on the phone (projectHasHumanRecording).
         let besideRecordingName: string | undefined;
         if (!variantFiling && config.outputDir && config.metadata?.outputFilename) {
           const m = await manifestService.getManifest(path.basename(path.dirname(config.outputDir)));
-          if (m.success && m.manifest && manifestService.humanRecordingHoldsBaseSlot(m.manifest)) {
+          if (m.success && m.manifest && manifestService.projectHasHumanRecording(m.manifest)) {
             const voice = sessionState?.higgs_voice || sessionState?.voice || sessionState?.custom_model;
             besideRecordingName = renderBesideRecordingFilename(config.metadata.outputFilename, voice);
-            console.log(`[REASSEMBLY] A human recording holds the base slot; filing this render beside it as: ${besideRecordingName}`);
+            console.log(`[REASSEMBLY] This book holds a human recording; filing this render beside it as: ${besideRecordingName}`);
           }
         }
         const wantedFilename = variantFiling
