@@ -165,6 +165,7 @@ import type { JobType, ServerReach, ServerShadow, StepStatus } from '@shared/que
 import { foldOpen, pressFold, type FoldPresses } from '@shared/queue/fold';
 import { runElapsedSeconds } from '@shared/queue/job-timing';
 import { BRIEF_STEP_TYPES } from '@shared/queue/job-words';
+import { engineDisplayName } from '@shared/tts/engine-caps';
 import { LOCAL_WORK_SET, LONGFORM_ALIGN_SET } from '@shared/queue/slot-sets';
 import {
   QUEUE_STATE_CONTROL, SERVER_STATE_CONTROL, serverHeldByMaster,
@@ -1551,6 +1552,9 @@ interface ChainRung {
                     <button type="button" class="cname" (click)="toggleStep(step.stepId)">
                       {{ step.label }}
                     </button>
+                    @if (voiceFor(step.stepId); as voice) {
+                      <span class="ceta cvoice" [title]="'Narrated by ' + voice">· {{ voice }}</span>
+                    }
                     @if (etaFor(step.stepId); as eta) {
                       <span class="ceta">· {{ eta }}</span>
                     }
@@ -3087,6 +3091,9 @@ interface ChainRung {
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
+    /* The voice may be long ("deathstalker-drama3-dslen5200"): it gives way
+       before the ETA and the step name do. */
+    .ceta.cvoice { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
     /* ── The per-step controls ─────────────────────────────────────────────
        Hidden until the row is hovered or something in it has focus. FADED,
@@ -4975,6 +4982,24 @@ export class QueueComponent {
    */
   rowFor(stepId: string) {
     return this.queueService.jobs().find(row => row.id === stepId) ?? null;
+  }
+
+  /**
+   * THE ENGINE AND VOICE a narration step renders with, on its line — "Drama 3 ·
+   * deathstalker-drama3" — or null for any other step. Owen, 2026-12-16: "we
+   * should probably have something to tell the user which voice a queue item is
+   * going to use for tts ... maybe just the tts line item says the voice/model".
+   * The same two config facts the expanded step's tags show (job-step's
+   * configTags), on the line itself, so nobody has to open a row to learn it.
+   */
+  voiceFor(stepId: string): string | null {
+    const row = this.rowFor(stepId);
+    if (row === null || row.type !== 'tts-conversion') return null;
+    const config = (row.config ?? {}) as Record<string, unknown>;
+    const engine = typeof config['ttsEngine'] === 'string' && config['ttsEngine'] ? engineDisplayName(config['ttsEngine']) : null;
+    const voice = typeof config['fineTuned'] === 'string' && config['fineTuned'] ? config['fineTuned'] : null;
+    const said = [engine, voice].filter((part): part is string => part !== null).join(' · ');
+    return said || null;
   }
 
   /**
