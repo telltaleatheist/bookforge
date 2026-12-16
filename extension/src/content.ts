@@ -1347,8 +1347,9 @@ function setPlayPause(btn: HTMLButtonElement, p: PlaybackStatus): void {
 
 function statusText(ui: UiState): string {
   // A voice switch is a model load — say so, it's the slowest thing here.
-  if (ui.switchingVoice) return `Loading ${ui.switchingVoice}…`;
+  // Its note says when the load is waiting in the server's line, and behind what.
   const p = ui.playback;
+  if (ui.switchingVoice) return p.note ? `Loading ${ui.switchingVoice}… — ${p.note}` : `Loading ${ui.switchingVoice}…`;
   let base: string;
   switch (p.state) {
     case 'connecting': base = 'Connecting…'; break;

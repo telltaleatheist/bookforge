@@ -3608,7 +3608,9 @@ function currentStatus(): PlaybackStatus {
     rate,
     paused: !!s && userPaused,
     error: errorMsg ?? undefined,
-    note: s?.note ?? streamWait ?? undefined
+    // A voice load's own line ("waiting, #1 … behind …") reaches the page too,
+    // not only the popup: the page's play button is where somebody waits on it.
+    note: s?.note ?? streamWait ?? (engineBusy === 'loading' ? engineNote ?? undefined : undefined)
   };
 }
 

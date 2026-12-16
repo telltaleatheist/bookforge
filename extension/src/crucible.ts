@@ -391,6 +391,26 @@ async function ourLoadInFlight(client: CrucibleClient, voice: string): Promise<s
 }
 
 /**
+ * What holds the card a queued job waits for, as " — behind …", or "" when the
+ * server does not say (or the read fails: the line position is still true).
+ * From the resident's own `held_by`, the same fact the server's activity page
+ * shows; the holder and its act when the server names them, else its sentence.
+ */
+async function whatTheCardHolds(client: CrucibleClient): Promise<string> {
+  try {
+    const resident = (await client.activity()).resident;
+    const held = resident?.heldBy;
+    if (!resident || !held) return '';
+    const holder = typeof held.details['holder'] === 'string' ? held.details['holder'] as string : null;
+    const act = typeof held.details['act'] === 'string' ? held.details['act'] as string : null;
+    const who = holder === null ? held.who : `${holder}${act === null ? '' : ` (${act})`}`;
+    return ` — behind ${who}, with ${resident.id} loaded`;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Make a voice resident: `POST /v1/jobs {type: "load-voice", …}` and watch it.
  *
  * Resolves when the server says `done`. A failure is the server's own code and
@@ -451,9 +471,11 @@ export async function loadVoice(
     for await (const event of client.events(jobId)) {
       if (event.event === 'warming') onProgress?.(event.data.message);
       else if (event.event === 'queued') {
-        // WAITING IN THE SERVER'S LINE — re-sent on every move.
+        // WAITING IN THE SERVER'S LINE — re-sent on every move. Said with what
+        // the line waits behind, because "#1 in line" with nothing ahead of it
+        // reads as a hang (Owen, 2026-12-16: Briefcase's analysis held the Mac).
         const of = event.data.of === null ? '' : ` of ${event.data.of}`;
-        onProgress?.(`waiting, #${event.data.position}${of} in the server's line`);
+        onProgress?.(`waiting, #${event.data.position}${of} in the server's line${await whatTheCardHolds(client)}`);
       }
       else if (event.event === 'started') onProgress?.(`loading ${voice}`);
       else if (event.event === 'removed') {
