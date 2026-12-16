@@ -245,7 +245,11 @@ export async function registerRvcAudiobookVariant(
 
   const libraryCoverPath = libraryRelativeCover(metadata.coverPath);
 
+  let refused: string | null = null;
   const saved = await manifestService.modifyManifest(projectId, (mf) => {
+    // The same tripwire registerAudiobookOutput applies.
+    refused = manifestService.sharedAudiobookName(mf, relPath);
+    if (refused) return;
     const current = manifestService.getVariants(mf);
     const record: ProjectVariant = {
       id: filing.variantId,
@@ -279,6 +283,7 @@ export async function registerRvcAudiobookVariant(
     ];
   });
 
+  if (refused) return { success: false, error: refused };
   if (!saved.success) {
     return { success: false, error: saved.error };
   }

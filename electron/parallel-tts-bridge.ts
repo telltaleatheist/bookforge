@@ -1812,7 +1812,9 @@ async function promoteFromAssemblyDir(p: string, asmDir: string, outputDir: stri
   const sharedExts = m4bStem === undefined
     ? []
     : files.filter((f) => stemOf(f) === m4bStem).map((f) => path.extname(f));
-  const finalStem = m4bStem === undefined ? undefined : uniqueOutputStem(outputDir, m4bStem, sharedExts);
+  const finalStem = m4bStem === undefined
+    ? undefined
+    : uniqueOutputStem(outputDir, m4bStem, sharedExts, await manifestService.audiobookFileNamesOf(path.dirname(outputDir)));
   if (m4bStem !== undefined && finalStem !== m4bStem) {
     console.log(`[PARALLEL-TTS] "${m4bName}" already exists in the output folder; filing this render as "${finalStem}${path.extname(m4bName!)}" beside it`);
   }

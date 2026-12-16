@@ -2457,7 +2457,9 @@ export async function startReassembly(
             const m4bStem = path.basename(m4bEntry.wanted, m4bExt);
             const stemOf = (name: string): string => path.basename(name, path.extname(name));
             const sharedExts = staged.filter((s) => stemOf(s.wanted) === m4bStem).map((s) => path.extname(s.wanted));
-            const finalStem = uniqueOutputStem(config.outputDir, m4bStem, sharedExts);
+            const finalStem = uniqueOutputStem(
+              config.outputDir, m4bStem, sharedExts,
+              await manifestService.audiobookFileNamesOf(path.dirname(config.outputDir)));
             for (const s of staged) {
               s.dest = stemOf(s.wanted) === m4bStem
                 ? path.join(config.outputDir, `${finalStem}${path.extname(s.wanted)}`)

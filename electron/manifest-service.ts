@@ -855,6 +855,61 @@ export function projectHasHumanRecording(manifest: ProjectManifest): boolean {
   return getVariants(manifest).variants.some((v) => v.kind === 'audiobook' && isHumanRecordingRow(v));
 }
 
+/**
+ * EVERY AUDIOBOOK FILENAME THIS BOOK USES, in any folder, lowercased.
+ *
+ * The Bookshelf app identifies an audiobook by `<projectId>/<filename>`,
+ * deliberately blind to archive/ vs output/ (see projectHasHumanRecording), so
+ * two versions of one book sharing a filename are ONE audiobook to the phone:
+ * one download, one resume position, and a tap that plays whichever file the
+ * cache held. A folder-local "is the name free" check cannot see that, and six
+ * Deathstalker books were rendered into output/ under the very name of the
+ * recording in archive/ (found 2026-12-15). So every door that names a new
+ * audiobook asks THIS set as well as its folder (output-naming.uniqueOutputStem,
+ * library-actions.uniqueArchiveName), and registration refuses a file whose name
+ * another version already holds (assertOwnAudiobookName).
+ */
+export function audiobookFileNames(manifest: ProjectManifest, exceptPath?: string): Set<string> {
+  const norm = (p: string): string => p.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
+  const except = exceptPath === undefined ? undefined : norm(exceptPath);
+  const paths: string[] = getVariants(manifest).variants
+    .filter((v) => v.kind === 'audiobook')
+    .map((v) => v.path);
+  if (manifest.outputs?.audiobook?.path) paths.push(manifest.outputs.audiobook.path);
+  for (const a of manifest.archive || []) {
+    if (a.role === 'audiobook' || a.format === 'm4b') paths.push(a.path);
+  }
+  const names = new Set<string>();
+  for (const p of paths) {
+    if (!p || norm(p) === except) continue;
+    names.add(norm(p).split('/').pop()!);
+  }
+  return names;
+}
+
+/** {@link audiobookFileNames} for the project a directory under the library belongs to; empty outside it. */
+export async function audiobookFileNamesOf(projectDir: string): Promise<Set<string>> {
+  const projectId = path.basename(projectDir);
+  if (path.resolve(getProjectPath(projectId)) !== path.resolve(projectDir)) return new Set();
+  const got = await getManifest(projectId);
+  if (!got.success || !got.manifest) return new Set();
+  return audiobookFileNames(got.manifest);
+}
+
+/**
+ * The tripwire behind every door: a file about to be registered as one of this
+ * book's audiobooks must not carry a filename another version already holds.
+ * Null when it does not; otherwise the sentence. The doors name their files
+ * through audiobookFileNames, so this fires only on a door that does not.
+ */
+export function sharedAudiobookName(manifest: ProjectManifest, relPath: string): string | null {
+  const name = relPath.replace(/\\/g, '/').split('/').pop() || relPath;
+  if (!audiobookFileNames(manifest, relPath).has(name.toLowerCase())) return null;
+  return `"${name}" is already the filename of another audiobook of this book, and the Bookshelf app `
+    + 'would take the two for one (one download, one listening position). It was not registered; '
+    + 'the file is still where it was made. Rename it and add it on the versions page.';
+}
+
 export function getVariants(manifest: ProjectManifest): { variants: ProjectVariant[]; primaryVariantId?: string } {
   const m = manifest.metadata;
   const baseMeta = (): VariantMetadata => ({
@@ -5972,7 +6027,10 @@ export async function registerAudiobookOutput(
 
   const m4bRel = toManifestPath(projectId, m4bAbsPath);
 
-  return modifyManifest(projectId, (manifest) => {
+  let refused: string | null = null;
+  const saved = await modifyManifest(projectId, (manifest) => {
+    refused = sharedAudiobookName(manifest, m4bRel);
+    if (refused) return;
     if (!manifest.outputs) manifest.outputs = {};
     const keptRender = keepDisplacedRender(manifest, projectDir, m4bRel);
     keepDisplacedHumanRecording(manifest, m4bRel);
@@ -6017,6 +6075,8 @@ export async function registerAudiobookOutput(
     }
     delete manifest.sortOrder;  // Bump to top of "recent" sort (matches link-audio).
   });
+  if (refused) return { success: false, error: refused };
+  return saved;
 }
 
 /**

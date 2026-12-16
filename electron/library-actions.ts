@@ -500,9 +500,15 @@ export async function addVariant(
       // delete-output blind-wipes). The variant path + outputs.audiobook.path
       // both point straight at this archive file.
       await fs.mkdir(path.join(projectDir, 'archive'), { recursive: true });
+      // Not onto a name a render of this book already holds in output/: the
+      // phone would take the recording and the render for one audiobook
+      // (manifest-service.audiobookFileNames).
+      const audiobookStems = new Set(
+        [...manifestService.audiobookFileNames(got0.manifest)].map((n) => n.replace(/\.m4b$/, '')));
       const outputFilename = uniqueArchiveName(
         path.join(projectDir, 'archive'),
         manifestService.computeDescriptiveFilename({ title, author, year: year ? String(year) : undefined }, '.m4b'),
+        audiobookStems,
       );
       const outAbs = path.join(projectDir, 'archive', outputFilename);
       await normalizeAudioToM4b(filePath, outAbs, { title, author, narrator, year: year ? String(year) : undefined, fallbackChapterTitle: title }, { onProgress: (f) => opts?.onProgress?.(filename, f, projectId) });

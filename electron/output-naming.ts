@@ -33,10 +33,22 @@ import * as path from 'path';
  * audiobook and its transcript/video are found by stem, and `Book (2).m4b`
  * beside `Book.vtt` would pair the new audio with the old transcript.
  * Extensions carry their dot (`.m4b`), matching `path.extname`.
+ *
+ * `bookNames` is every audiobook filename the book already uses in ANY folder,
+ * lowercased (manifest-service.audiobookFileNames). A folder alone cannot say
+ * a name is free: the phone knows an audiobook by its filename, not its folder,
+ * so a render in output/ named like the recording in archive/ is that recording
+ * to it. Every door filing an audiobook passes the set.
  */
-export function uniqueOutputStem(dir: string, stem: string, exts: readonly string[]): string {
+export function uniqueOutputStem(
+  dir: string,
+  stem: string,
+  exts: readonly string[],
+  bookNames?: ReadonlySet<string>,
+): string {
   const taken = (candidate: string): boolean =>
-    exts.some((ext) => fs.existsSync(path.join(dir, `${candidate}${ext}`)));
+    exts.some((ext) => fs.existsSync(path.join(dir, `${candidate}${ext}`))
+      || (bookNames?.has(`${candidate}${ext}`.toLowerCase()) ?? false));
   if (!taken(stem)) return stem;
   for (let n = 2; ; n++) {
     const candidate = `${stem} (${n})`;

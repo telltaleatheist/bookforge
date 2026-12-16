@@ -26,7 +26,8 @@ import * as fsSync from 'fs';
 import { spawn } from 'child_process';
 import { getActiveEngine, getDefaultStreamVoice, getSelectedEngineName } from './streaming-engine';
 import type { StreamingEngine } from './streaming-engine';
-import { atomicWriteFile, getProjectPath, registerAudiobookOutput } from './manifest-service';
+import { atomicWriteFile, audiobookFileNamesOf, getProjectPath, registerAudiobookOutput } from './manifest-service';
+import { uniqueOutputStem } from './output-naming';
 import { embedAndVerifyVtt } from './metadata-tools';
 import { renderLabel } from './audiobook-variant-filing';
 import { splitForTts } from '../shared/listen-text/segment';
@@ -1155,7 +1156,12 @@ class BookRenderService {
     try {
       const outputDir = path.join(getProjectPath(job.projectId), 'output');
       await fs.mkdir(outputDir, { recursive: true });
-      const base = this.safeBase(job.plan.title);
+      // Never onto a name the book already uses, in this folder or another
+      // (output-naming.ts; manifest-service.audiobookFileNames). This path used to
+      // write `<title>.m4b` over whatever held that name.
+      const base = uniqueOutputStem(
+        outputDir, this.safeBase(job.plan.title), ['.m4b'],
+        await audiobookFileNamesOf(getProjectPath(job.projectId)));
       const m4bPath = path.join(outputDir, `${base}.m4b`);
       // Embed-only: build the VTT to a TEMP file (render dir, cleaned up), embed it
       // INTO the m4b below — no sidecar is ever written to output/.
