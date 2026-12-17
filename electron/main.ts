@@ -9210,6 +9210,18 @@ function setupIpcHandlers(): void {
     }
   });
 
+  // STOP AND DISCARD (BF-29): a stopped book's rendered sentences are deleted so its next narration
+  // starts over. The renderer stops and removes the rows first; this waits for the flush.
+  ipcMain.handle('parallel-tts:discard-book-narration', async (_event, projectDir: string) => {
+    try {
+      if (typeof projectDir !== 'string' || !projectDir) throw new Error('no project folder was named');
+      const { parallelTtsBridge } = await import('./parallel-tts-bridge.js');
+      return { success: true, data: await parallelTtsBridge.discardBookNarration(projectDir) };
+    } catch (err) {
+      return { success: false, error: (err as Error).message };
+    }
+  });
+
   ipcMain.handle('parallel-tts:get-progress', async (_event, jobId: string) => {
     try {
       const { parallelTtsBridge } = await import('./parallel-tts-bridge.js');

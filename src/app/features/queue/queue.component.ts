@@ -4778,41 +4778,83 @@ export class QueueComponent {
   // not reach for it. A stopped book stays exactly where it is, held, with
   // "Start this book", which resumes from what is already rendered.
   //
-  // There is NO "start over" here. That lives in the Narrate modal, where the
-  // settings a fresh run would use are also on screen.
+  // STOP AND DISCARD IS THE THIRD ANSWER (BF-29). Owen, 2026-12-16: "there
+  // should be a full cancel option. if i delete rendered sentences, it should
+  // start over fully." It stops the book, takes it out of the queue and deletes
+  // what it rendered, so the next Narrate starts from the first sentence with
+  // whatever settings are on screen then.
 
   /** Stop what is on a lane's card, after saying what it keeps. */
   async stopLane(lane: LaneView): Promise<void> {
     const occupant = lane.occupant;
     if (occupant === null) return;
     const plan = this.planForJob(occupant.jobId);
-    if (plan !== null && !(await this.confirmStop(plan, lane))) return;
+    const answer = plan === null ? 'keep' : await this.confirmStop(plan, lane);
+    if (answer === 'cancel') return;
+    if (answer === 'discard' && plan !== null) { this.report(this.stopAndDiscard(plan)); return; }
     this.stopStep(occupant.stepId);
   }
 
   /** Stop every step of a book that holds a slot, after saying what it keeps. */
   async stopBookAsked(plan: BookPlanView, lane: LaneView | null): Promise<void> {
-    if (!(await this.confirmStop(plan, lane))) return;
+    const answer = await this.confirmStop(plan, lane);
+    if (answer === 'cancel') return;
+    if (answer === 'discard') { this.report(this.stopAndDiscard(plan)); return; }
     this.stopBook(plan);
   }
 
   /**
-   * "Here is what it keeps" — the dialog, built from the book's own chain.
+   * "Here is what it keeps" — the dialog, built from the book's own chain, with
+   * the third answer that keeps nothing (BF-29).
    *
-   * True with no dialog when nothing is running: there is no progress to be
+   * Keep with no dialog when nothing is running: there is no progress to be
    * anxious about and a confirmation would be ceremony.
    */
-  private async confirmStop(plan: BookPlanView, lane: LaneView | null): Promise<boolean> {
-    if (this.runningSteps(plan) === 0) return true;
+  private async confirmStop(plan: BookPlanView, lane: LaneView | null): Promise<'keep' | 'discard' | 'cancel'> {
+    if (this.runningSteps(plan) === 0) return 'keep';
     const lines = this.chainFor(plan.jobIds[0] ?? '').map((rung) => this.keepLine(rung, lane));
-    return this.dialog.confirm({
+    const answer = await this.dialog.choose({
       title: 'Stop this book?',
       message: `${plan.title} comes off the card and stays here, held. Start picks it up from `
-        + 'what it has already rendered.',
+        + 'what it has already rendered. Stop and discard takes it out of the queue and deletes '
+        + 'the sentences it rendered, so narrating it again starts from the beginning.',
       detail: lines.join('\n'),
       confirmLabel: 'Stop, keep what’s done',
+      alternateLabel: 'Stop and discard',
       cancelLabel: 'Keep going',
       type: 'warning',
+    });
+    return answer === 'confirm' ? 'keep' : answer === 'alternate' ? 'discard' : 'cancel';
+  }
+
+  /**
+   * STOP, REMOVE, DELETE WHAT IT RENDERED (BF-29). Stopping first, so the render
+   * lets go; removing the runs, so nothing restarts it; then main deletes the
+   * book's scratch sessions and its part-finished cached session, after waiting
+   * for the stop's own save to land. The audiobooks in output/ are not touched.
+   */
+  private async stopAndDiscard(plan: BookPlanView): Promise<void> {
+    const jobs = this.queueService.snapshot().jobs;
+    const projectDir = plan.jobIds.map((id) => jobs.find((job) => job.id === id)?.projectId).find((dir) => !!dir);
+    const discard = (window as unknown as {
+      electron?: { parallelTts?: { discardBookNarration?: (dir: string) =>
+        Promise<{ success: boolean; data?: { scratch: number; published: number }; error?: string }> } };
+    }).electron?.parallelTts?.discardBookNarration;
+    if (!projectDir || !discard) {
+      throw new Error(`${plan.title} names no project folder, so there are no rendered sentences to discard; `
+        + 'it was not stopped.');
+    }
+    await this.tray.stopPlan(plan);
+    await this.tray.cancelPlan(plan);
+    const res = await discard(projectDir);
+    if (!res.success) throw new Error(`${plan.title} was stopped and removed, but its rendered sentences were not deleted: ${res.error}`);
+    this.toasts.show({
+      tone: 'success',
+      kicker: 'Stopped and discarded',
+      title: plan.title,
+      meta: 'Its rendered sentences are deleted. Narrating it again starts from the beginning.',
+      cover: plan.cover,
+      action: null,
     });
   }
 

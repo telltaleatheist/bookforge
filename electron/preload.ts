@@ -1978,6 +1978,8 @@ export interface ElectronAPI {
     detectRecommendedWorkerCount: () => Promise<{ success: boolean; data?: HardwareRecommendation; error?: string }>;
     startConversion: (jobId: string, config: ParallelConversionConfig) => Promise<{ success: boolean; data?: ParallelConversionResult; error?: string }>;
     stopConversion: (jobId: string) => Promise<{ success: boolean; data?: boolean; error?: string }>;
+    /** Stop and discard (BF-29): delete a stopped book's rendered sentences so it narrates from the start. */
+    discardBookNarration: (projectDir: string) => Promise<{ success: boolean; data?: { scratch: number; published: number }; error?: string }>;
     getProgress: (jobId: string) => Promise<{ success: boolean; data?: ParallelAggregatedProgress | null; error?: string }>;
     isActive: (jobId: string) => Promise<{ success: boolean; data?: boolean; error?: string }>;
     listActive: () => Promise<{ success: boolean; data?: Array<{ jobId: string; progress: ParallelAggregatedProgress; epubPath: string; startTime: number }>; error?: string }>;
@@ -3430,6 +3432,8 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.invoke('parallel-tts:start-conversion', jobId, config),
     stopConversion: (jobId: string) =>
       ipcRenderer.invoke('parallel-tts:stop-conversion', jobId),
+    discardBookNarration: (projectDir: string) =>
+      ipcRenderer.invoke('parallel-tts:discard-book-narration', projectDir),
     getProgress: (jobId: string) =>
       ipcRenderer.invoke('parallel-tts:get-progress', jobId),
     isActive: (jobId: string) =>

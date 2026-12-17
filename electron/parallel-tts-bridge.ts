@@ -8530,8 +8530,81 @@ export async function stopAndCacheParallelConversion(
 ): Promise<boolean> {
   const session = activeSessions.get(jobId);
   const stopped = await stopParallelConversion(jobId, opts);
-  if (session) await flushPartialSessionToCache(session);
+  if (session) {
+    // Registered by book so a discard (BF-29) waits for the flush instead of racing it: the
+    // session has already left activeSessions here, so "not active" does not mean "saved".
+    const flush = flushPartialSessionToCache(session);
+    const key = session.config.bfpPath ? projectKey(session.config.bfpPath) : null;
+    if (key) pendingFlushes.set(key, flush);
+    try { await flush; } finally { if (key && pendingFlushes.get(key) === flush) pendingFlushes.delete(key); }
+  }
   return stopped;
+}
+
+/** Interrupt flushes in flight, by {@link projectKey}: what a discard waits for (BF-29). */
+const pendingFlushes = new Map<string, Promise<void>>();
+
+/** One spelling of a project dir, for comparing the queue's path with a session's. */
+function projectKey(projectDir: string): string {
+  const resolved = path.resolve(projectDir).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/** How long a discard waits for its book's stopped render to let go, before it says so. */
+const DISCARD_WAIT_MS = 120_000;
+
+/**
+ * STOP AND DISCARD: the rendered sentences of a book's stopped narration are deleted, so the next
+ * narration of it starts over (BF-29). Owen, 2026-12-16: "there should be a full cancel option. if
+ * i delete rendered sentences, it should start over fully."
+ *
+ * Waits (bounded) until no render of the book is active and its interrupt flush has landed, then
+ * removes this machine's scratch sessions for the book (their bookforge-session.json names it) and
+ * every PART-finished session in the project's cache (stages/03-tts/sessions), the one "Carry on"
+ * would resume from, through the library trash. A complete cached session is left alone: it is a
+ * finished render, not a resumable one. The audiobooks in output/ are never touched.
+ */
+export async function discardBookNarration(projectDir: string): Promise<{ scratch: number; published: number }> {
+  const key = projectKey(projectDir);
+  const deadline = Date.now() + DISCARD_WAIT_MS;
+  for (;;) {
+    const flush = pendingFlushes.get(key);
+    if (flush) { await flush.catch(() => undefined); continue; }
+    const live = [...activeSessions.values()].some((s) => s.config.bfpPath && projectKey(s.config.bfpPath) === key);
+    if (!live) break;
+    if (Date.now() > deadline) {
+      throw new Error(`a narration of ${path.basename(projectDir)} is still rendering after ${DISCARD_WAIT_MS / 1000} s; `
+        + 'nothing was deleted. Stop it, then discard again.');
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
+  let scratch = 0;
+  for (const tmpDir of getSessionTmpDirs()) {
+    let names: string[];
+    try { names = await fs.readdir(tmpDir); } catch { continue; }
+    for (const name of names.filter((n) => n.startsWith('ebook-'))) {
+      const dir = path.join(tmpDir, name);
+      let owner: { bfpPath?: unknown };
+      try { owner = JSON.parse(await fs.readFile(path.join(dir, 'bookforge-session.json'), 'utf8')); } catch { continue; }
+      if (typeof owner.bfpPath !== 'string' || projectKey(owner.bfpPath) !== key) continue;
+      await removeScratchSession(dir);
+      scratch += 1;
+    }
+  }
+
+  let published = 0;
+  const { getBfpCachedSession } = await import('./reassembly-bridge.js');
+  for (let i = 0; i < 8; i++) {
+    const cached = await getBfpCachedSession(projectDir);
+    if (!cached || cached.completedSentences >= cached.totalSentences) break;
+    const result = await discardLibraryTree(cached.sessionDir, 'narration stopped and discarded (BF-29)');
+    published += 1;
+    // Held open and marked in place: still on disk for the remover, so asking again would find it.
+    if (result.markedInPlace) break;
+  }
+  getTTSLogger().warn('Stop and discard: deleted the book\'s rendered sentences', { projectDir, scratch, published });
+  return { scratch, published };
 }
 
 /**
@@ -10191,6 +10264,7 @@ export const parallelTtsBridge = {
   startParallelConversion,
   stopParallelConversion,
   stopAndCacheParallelConversion,
+  discardBookNarration,
   flushActiveSessionsToCache,
   getConversionProgress,
   isConversionActive,
