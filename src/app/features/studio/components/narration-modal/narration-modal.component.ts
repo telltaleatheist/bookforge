@@ -426,7 +426,7 @@ function fileName(fullPath: string): string {
                     @for (n of drama3Steps; track n) {
                       <button type="button" class="nm-step" [class.on]="drama3Anchors() === n"
                               [attr.aria-pressed]="drama3Anchors() === n" [disabled]="!narrate()"
-                              (click)="drama3Anchors.set(n)">{{ n }}</button>
+                              (click)="pickDrama3Anchors(n)">{{ n }}</button>
                     }
                   </div>
                   <p class="nm-hint">How many of the voice's real recordings of the narrator each chunk hears.</p>
@@ -437,7 +437,7 @@ function fileName(fullPath: string): string {
                     @for (n of drama3Steps; track n) {
                       <button type="button" class="nm-step" [class.on]="drama3HistoryChunks() === n"
                               [attr.aria-pressed]="drama3HistoryChunks() === n" [disabled]="!narrate()"
-                              (click)="drama3HistoryChunks.set(n)">{{ n }}</button>
+                              (click)="pickDrama3HistoryChunks(n)">{{ n }}</button>
                     }
                   </div>
                   <p class="nm-hint">How many of the chunks just rendered each chunk hears after them. 0 and 0 renders every chunk on its own, fastest.</p>
@@ -1113,6 +1113,19 @@ export class NarrationModalComponent {
   readonly drama3HistoryChunks = signal<Drama3ContextStep>(
     isDrama3ContextStep(this.defaults.drama3HistoryChunks)
       ? this.defaults.drama3HistoryChunks : DEFAULT_DRAMA3_CONTEXT.historyChunks);
+  /*
+   * A click on either switch is saved at once, not only when the run is queued: the next dialog opens on the
+   * last pick even when this one was closed without narrating. Owen, 2026-12-17: "if i pick 0/0 then next time
+   * it should have 0/0 highlighted". Settings live per machine, so the Mac and the PC each keep their own.
+   */
+  pickDrama3Anchors(n: Drama3ContextStep): void {
+    this.drama3Anchors.set(n);
+    this.settings.updatePipelineDefaults({ drama3Anchors: n });
+  }
+  pickDrama3HistoryChunks(n: Drama3ContextStep): void {
+    this.drama3HistoryChunks.set(n);
+    this.settings.updatePipelineDefaults({ drama3HistoryChunks: n });
+  }
   /*
    * ONE, ALWAYS, AND NO LONGER A CONTROL — see the Reading tab's comment where
    * the slider was. The render's batch width belongs to the machine holding the
