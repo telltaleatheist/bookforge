@@ -3012,11 +3012,8 @@ def _flag_registry():
     # the engine and the retirement date, and a second list in this file would be
     # a second answer to the same question.
     p.add_argument("--engine", default="higgs",
-                   help="TTS engine (default higgs). Higgs is the one engine that renders; "
-                        "orpheus is retired as a choice since 2026-09-14 and is refused by name "
-                        "by the render door, though its spawn layer is still in the build. The "
-                        "ARM is chosen by the platform inside the bridge — Mac MLX, Windows/WSL "
-                        "SGLang — never by a flag here.",
+                   help="TTS engine: higgs (default) or drama3. orpheus is retired and refused "
+                        "by name by the render door.",
                    metavar="NAME")
     p.add_argument("--voice", help="a Crucible voice id, exactly as GET /v1/voices lists it (BF-16: "
                         "BookForge keeps no voice catalog). An id no enabled server lists is refused "

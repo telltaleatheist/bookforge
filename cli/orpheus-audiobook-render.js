@@ -150,10 +150,10 @@ async function main() {
   const engine = args.engine;
   if (!args['assemble-only']) {
     if (engine === 'orpheus') {
-      throw new Error('--engine orpheus: Orpheus is retired, and this build renders Higgs only. Pass --engine higgs.');
+      throw new Error('--engine orpheus: Orpheus is retired. Pass --engine higgs or --engine drama3.');
     }
-    if (engine !== 'higgs') {
-      throw new Error(`--engine higgs is required for a render (got ${engine === undefined ? 'nothing' : JSON.stringify(engine)})`);
+    if (engine !== 'higgs' && engine !== 'drama3') {
+      throw new Error(`--engine higgs or --engine drama3 is required for a render (got ${engine === undefined ? 'nothing' : JSON.stringify(engine)})`);
     }
   } else if (engine !== undefined) {
     throw new Error('--assemble-only reads the cached sentences; the engine was decided when they were rendered. Drop --engine.');
