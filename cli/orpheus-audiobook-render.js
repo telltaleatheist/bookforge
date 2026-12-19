@@ -358,7 +358,8 @@ async function main() {
     enableTextSplitting: false,
   };
   // --drama3-anchors / --drama3-history-chunks: the narration dialog's two switches (BF-28), Drama 3
-  // only, each 0 to 3. Unstated is the dialog's default, 3 and 3.
+  // only, each 0 to 3. Unstated is 0 and 0, each chunk on its own (Owen, 2026-12-19: "the cli's default
+  // should probably be 0/0"); the app's dialog keeps its own remembered pick.
   {
     const named = { anchors: args['drama3-anchors'], historyChunks: args['drama3-history-chunks'] };
     if ((named.anchors !== undefined || named.historyChunks !== undefined) && engine !== 'drama3') {
@@ -366,7 +367,7 @@ async function main() {
     }
     if (engine === 'drama3') {
       const step = (flag, value) => {
-        if (value === undefined) return 3;
+        if (value === undefined) return 0;
         if (typeof value !== 'string' || !/^[0-3]$/.test(value)) {
           throw new Error(`--${flag} must be 0, 1, 2 or 3, got: ${value === true ? 'nothing' : value}`);
         }

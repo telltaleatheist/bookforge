@@ -3021,11 +3021,11 @@ def _flag_registry():
                    metavar="ID")
     # BF-28: the narration dialog's Anchors and History chunks switches. Both 0 = each chunk alone.
     p.add_argument("--drama3-anchors", dest="drama3_anchors", type=int, choices=[0, 1, 2, 3],
-                   help="drama3: real narrator recordings per chunk, 0-3 (default 3)",
+                   help="drama3: real narrator recordings per chunk, 0-3 (default 0)",
                    metavar="N")
     p.add_argument("--drama3-history-chunks", dest="drama3_history_chunks", type=int,
                    choices=[0, 1, 2, 3],
-                   help="drama3: chunks just rendered fed to each chunk, 0-3 (default 3)",
+                   help="drama3: chunks just rendered fed to each chunk, 0-3 (default 0)",
                    metavar="N")
     p.add_argument("--voice-token", dest="voice_token", help="prompt token override (tts mode only)",
                    metavar="TOKEN")
