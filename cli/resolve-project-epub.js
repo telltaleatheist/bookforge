@@ -31,10 +31,12 @@ const path = require('path');
  * @param {string} projectDir  `{library}/projects/{slug}`
  * @param {{ setLibraryBasePath(root: string): void,
  *           bookForAct(projectDir: string): Promise<{absPath: string} | null> }} [manifestService]
- * @returns {Promise<string>} the absolute path of the project's recorded book
+ * @param {(projectDir: string, manifestService: object) => Promise<{path: string, step: {id: string, label: string}} | null>} [foundryExport]
+ *        the third door; production omits it and gets cli/foundry-implied-export.js
+ * @returns {Promise<string>} the absolute path of the project's recorded book, or of Foundry's export of it
  * @throws when the project records no book, or the app's door refuses
  */
-async function resolveInputEpub(projectDir, manifestService) {
+async function resolveInputEpub(projectDir, manifestService, foundryExport) {
   const service = manifestService ?? require('../dist/electron/manifest-service.js');
   if (typeof service.bookForAct !== 'function' || typeof service.setLibraryBasePath !== 'function') {
     throw new Error(
@@ -79,10 +81,22 @@ async function resolveInputEpub(projectDir, manifestService) {
       + `(${exported.map((v) => path.basename(v.path)).join('; ')}). The app's version row `
       + 'decides which one a narration reads; pass --input <that file> here.');
   }
+
+  // THE THIRD DOOR (BF-30, 2026-12-19): a book that lives in Foundry, with no recorded EPUB at all. The
+  // app's Narrate exports it from Foundry into scratch and narrates that; this door does the same
+  // (cli/foundry-implied-export.js), from the step the Foundry project stands on. Before it, the CLI
+  // refused such a book, and the archive original went in by --input with its Index and copyright page.
+  const implied = await (foundryExport ?? require('./foundry-implied-export.js').foundryImpliedExport)(
+    projectDir, service);
+  if (implied !== null) {
+    console.log(`[book] ${path.basename(projectDir)} lives in Foundry: narrating its export of `
+      + `"${implied.step.label}" (step ${implied.step.id}), written to ${implied.path}`);
+    return implied.path;
+  }
   throw new Error(
-    `${path.basename(projectDir)} records no book (no working-chain EPUB and no Foundry-exported `
-    + 'EPUB variant). An unrecorded file under source/ is not adopted — export the book in the '
-    + 'app first, or pass --input to narrate a file by hand.');
+    `${path.basename(projectDir)} records no book (no working-chain EPUB, no Foundry-exported `
+    + 'EPUB variant and no Foundry project). An unrecorded file under source/ is not adopted — '
+    + 'open the book in Foundry or export it in the app first, or pass --input to narrate a file by hand.');
 }
 
 module.exports = { resolveInputEpub };

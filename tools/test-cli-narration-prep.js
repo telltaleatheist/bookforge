@@ -782,8 +782,18 @@ test('both --prep and --audiobook resolve a project book through the app\'s RECO
     bookForAct: async () => null,
     ...variantDoor([{ id: 'p', kind: 'ebook', format: 'pdf', path: 'archive/Book.pdf' }]),
   };
-  await assert.rejects(() => resolveInputEpub(projectDir, noRecord), /records no book/,
-    'no record ⇒ refused by name, whatever sits under source/');
+  await assert.rejects(() => resolveInputEpub(projectDir, noRecord, async () => null), /records no book/,
+    'no record and no Foundry project ⇒ refused by name, whatever sits under source/');
+  // THE THIRD DOOR (BF-30): no recorded EPUB, but a Foundry project. The book is Foundry's export of it,
+  // as the app's Narrate makes it, never the archive original (Band of Brothers' Index, 2026-12-19).
+  const asked = [];
+  const foundryExport = async (dir, service) => {
+    asked.push([dir, service]);
+    return { path: '/scratch/implied-x/Book.epub', foundryProject: '/lib/foundry/projects/k', step: { id: 's', label: 'Cleaned for narration' } };
+  };
+  assert.strictEqual(await resolveInputEpub(projectDir, noRecord, foundryExport), '/scratch/implied-x/Book.epub',
+    'a Foundry-only book narrates Foundry\'s export');
+  assert.deepStrictEqual(asked, [[projectDir, noRecord]], 'asked once, of this project, with the same manifest service');
   // THE SECOND DOOR: a Foundry-exported EPUB variant is the book the app's
   // Narrate button reads (2026-09-06, the Kershaw project — no working chain,
   // one exported variant, refused as "no book" by the chain door alone).
@@ -809,8 +819,8 @@ test('both --prep and --audiobook resolve a project book through the app\'s RECO
   };
   await assert.rejects(() => resolveInputEpub(projectDir, exportedTwo), /records 2 exported EPUBs/,
     'two exported EPUBs ⇒ refused by name, the version row decides');
-  assert.deepStrictEqual(rootsSeen, [path.join(ROOT, 'library')],
-    'the library root is stated before the door is opened, two levels above the project');
+  assert.deepStrictEqual(rootsSeen, [path.join(ROOT, 'library'), path.join(ROOT, 'library')],
+    'the library root is stated before the door is opened, two levels above the project (once per call)');
   const recorded = {
     setLibraryBasePath: () => {},
     bookForAct: async (dir) => ({ absPath: path.join(dir, 'source', 'Book. Author.working.epub') }),

@@ -377,7 +377,9 @@ app since 2026-08-29, so its own call here.)
 
 So this is the real headless test of the shipped audiobook pipeline. The input EPUB is
 resolved from the project's RECORD (manifest-service `bookForAct`, the door every app act uses — an unrecorded file under source/ is refused, never adopted;
-original); override with `--input`. Output lands in its canonical project location —
+original). A book with no recorded EPUB that lives in Foundry narrates Foundry's export of the step its
+Foundry project stands on, made into scratch the way the app's Narrate makes it (BF-30); the run prints
+which step. Override with `--input`. Output lands in its canonical project location —
 there is no `--out`.
 
 ```
