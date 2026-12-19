@@ -357,6 +357,14 @@ async function main() {
     speed: 1.0,
     enableTextSplitting: false,
   };
+  // BF-31: the voice is pinned to ONE model, as the app's picker pins it, so a server holding a different
+  // model under the same id is never the one that narrates (cli/pin-voice.js).
+  if (voice) {
+    const pinned = await require('./pin-voice.js').pinVoice(String(voice), engine);
+    settings.fineTuned = pinned.voice;
+    settings.voiceIdentity = pinned.identity;
+    console.log(`[audiobook] voice: ${pinned.label}`);
+  }
   // --drama3-anchors / --drama3-history-chunks: the narration dialog's two switches (BF-28), Drama 3
   // only, each 0 to 3. Unstated is 0 and 0, each chunk on its own (Owen, 2026-12-19: "the cli's default
   // should probably be 0/0"); the app's dialog keeps its own remembered pick.
