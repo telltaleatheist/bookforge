@@ -9,7 +9,7 @@
  * ORDINARY chat completion whose first content part is a data-URI PNG, one page
  * per request, twelve in flight, `temperature: 0`. So `pages` is a capability
  * CLASS whose `job_type` is `llm` (`crucible/capability.py`, `name="pages"`,
- * `job_type="llm"`), served by the `dots-ocr` manifest through the same OpenAI
+ * `job_type="llm"`), served by the server's page reader through the same OpenAI
  * proxy the four text acts use.
  *
  * That decides the shape of this file completely. BookForge does not submit
@@ -53,29 +53,24 @@
  *
  * ── WHAT THIS REFUSES, BY NAME, AND NEVER FALLS BACK FROM ──────────────────
  *
- * **`dots-ocr` has no `mlx-darwin` block.** Deliberately, and the manifest says
- * why: `mlx-community/dots.ocr-4bit` exists and Foundry's in-process `mlx-local`
- * route serves it on the Mac today, so a Crucible block with an unmeasured
- * estimate would compete with a route that works. A Mac venue therefore has the
- * model in its catalog with `backendSupported: false` and a reason naming the
- * missing block — and that refusal must read as *"page reading is the PC's"*
- * rather than as a crash. {@link CRUCIBLE_PAGES_NO_BACKEND} is that sentence,
- * and it names the two ways forward: route the run to a PC Crucible, or turn on
- * the legacy switch and let the Mac read its own pages with MLX.
+ * **A host with no build of the page reader.** Its row says `backendSupported:
+ * false` with the server's own reason, and that reads as a routing fact
+ * ({@link CRUCIBLE_PAGES_NO_BACKEND}), never as a crash. A Mac is no longer one
+ * of these: Crucible has read pages on Apple silicon since 2026-09-21.
  *
- * **Residency is the operator's.** The act's model must already be resident;
- * nothing here loads one, because a load EVICTS whatever is on that card and on
- * a shared server that is somebody else's book. Same discipline as
- * `text-venue.ts` and `ai-bridge.ts`, and there is no `loadFirst` here at all —
- * no BookForge gesture means "load the page reader", so the door that would use
- * one does not exist yet.
+ * **Nothing here loads a model, and nothing needs to be loaded first.** The run
+ * opens a queue session naming the model (`lease.ts`), and the server loads it
+ * when that session's turn comes, so no other client's work is evicted. This
+ * door used to refuse unless the model was already resident; that dated from
+ * leases, which could not load, and Crucible unloads an idle model at once. A
+ * model the server says it cannot load is still refused here, by name.
  *
  * **An image-capable model is CHOSEN from `modalities`, not known by name.**
  * PHASE3-VLM.md §2 made `modalities` a required key in every manifest precisely
- * so a client does not have to know one by name. {@link CRUCIBLE_PAGES_MODEL}
- * is the id this build asks for; that it can actually take a picture is read
- * off the server's own row, and a server whose `dots-ocr` says text-only is
- * refused with the image-capable ids it DOES offer.
+ * so a client does not have to know one by name. The id is the one the server
+ * publishes for a page request (`GET /v1/info`, `pages_engine.request.model`);
+ * that it can actually take a picture is read off its row, and a text-only one is
+ * refused with the image-capable ids the server DOES offer.
  *
  * **The engine honours the header map by construction**: it is vendored with
  * foundry-app (electron/foundry-bridge.ts), so it is always the build whose page
@@ -129,31 +124,6 @@ import { CRUCIBLE_CLIENT_HEADER } from './client-name';
  * itself rather than against this repo's memory of it.
  */
 export const CRUCIBLE_PAGES_ACT = 'pages';
-
-/**
- * The Crucible model id a page read asks for.
- *
- * PHASE3-VLM.md §5: *"the client sets `--vlm-endpoint-model dots-ocr`. That is
- * one settings value and no code."* Crucible's ids are its own — no slashes,
- * deliberately — and the proxy refuses a chat whose `model` is not the resident
- * id, by name, with no rewriting. So the HuggingFace path both apps used to
- * send (`rednote-hilab/dots.ocr`, now `dots-studio/dots.ocr`) is not what
- * crosses; Crucible's id is.
- *
- * RULING OWED, RESTATED 2026-09-14 because half of it was answered. It used to
- * read "this is a constant here and a per-act ROW IN SETTINGS for the four text
- * acts". There is no such row any more: `<userData>/crucible-models.json` and
- * `electron/crucible/text-models.ts` are deleted, and `GET /v1/capability` owns
- * the per-class model — `crucible install` probes the card and selects, so the
- * mapping is a fact about the server. `pages` IS one of those capability
- * classes, so the question is now sharper and smaller: does this constant give
- * way to the server's `capability` row for `pages`, exactly as the four text
- * acts just did? It stays a constant here because `crucible/jobs/pages` has no
- * job type of its own (`pages` rides the `llm` env), and because the id is
- * checked against the server's catalog either way — so a wrong one is a refusal
- * and never a silently different book.
- */
-export const CRUCIBLE_PAGES_MODEL = 'dots-ocr';
 
 /** What a model row must list for a page to be sendable to it (PHASE3-VLM.md §2). */
 export const CRUCIBLE_IMAGE_MODALITY = 'image';
@@ -215,16 +185,12 @@ export type CruciblePagesErrorCode =
   | 'crucible_empty_token'
   /** The chosen server's catalog has no manifest with this id at all. */
   | 'crucible_pages_model_not_offered'
-  /**
-   * It HAS the manifest and this host's backend cannot serve it — the Mac, where
-   * `dots-ocr` has no `mlx-darwin` block. The one refusal that must read as
-   * "page reading is the PC's".
-   */
+  /** It HAS the manifest and this host's backend cannot serve it. */
   | 'crucible_pages_no_backend'
   /** The manifest is served here and does not take pictures. */
   | 'crucible_pages_model_not_image_capable'
-  /** Nothing is serving it. The operator's job, never a page read's. */
-  | 'crucible_pages_model_not_resident'
+  /** The server says it cannot load it (not downloaded, too big for the card). */
+  | 'crucible_pages_model_not_loadable'
   /**
    * 409 `leased`: another client has said it is mid-run on that server's
    * resident model, so nothing may move it off the card — including this read's
@@ -271,16 +237,8 @@ export class CruciblePagesError extends Error {
   }
 }
 
-/**
- * The sentence for a Mac venue, kept as a constant because it is the one
- * refusal this door exists to get RIGHT rather than merely to make.
- *
- * A person reading it must come away with "page reading happens on the PC", not
- * with "something broke". So it says what is true (`dots-ocr` is a cuda-linux
- * manifest and the Mac's own MLX reader is untouched), and it names both ways
- * forward before it stops.
- */
-export const CRUCIBLE_PAGES_NO_BACKEND = 'page reading is the PC\'s';
+/** How the refusal for a host with no build of the page reader opens. */
+export const CRUCIBLE_PAGES_NO_BACKEND = 'this server cannot read pages';
 
 /**
  * ── HOW MANY PAGES THIS BUILD SENDS AT ONCE, PER BACKEND ───────────────────
@@ -295,8 +253,8 @@ export const CRUCIBLE_PAGES_NO_BACKEND = 'page reading is the PC\'s';
  * measured default stand"**, which is what a vLLM backend gets.
  *
  * `llama-windows` is the exception, and the pairing is the whole point of this
- * table. Crucible serves `dots-ocr` there with `--parallel 1`
- * (`crucible/models/dots-ocr.toml`, *"Foundry's working launcher verbatim"*),
+ * table. Crucible serves the page reader there with `--parallel 1`
+ * (`crucible/models/dots-mocr.toml`),
  * so eleven of twelve would sit in llama-server's queue. Foundry ALREADY pairs
  * those two on its own local route and says why — `foundry-app/electron/
  * page-reader.ts` `PAGE_READER_CONCURRENCY = 1`:
@@ -323,11 +281,8 @@ export const PAGE_CONCURRENCY_BY_BACKEND: Readonly<Record<string, number>> = {
   'cuda-linux': 0,
   /** llama.cpp, `--parallel 1` on the manifest. One slot, one request. */
   'llama-windows': 1,
-  /*
-   * `mlx-darwin` is deliberately absent and is NOT a hole: `dots-ocr` has no
-   * mlx-darwin block, so a Mac is already refused by `crucible_pages_no_backend`
-   * several checks earlier and never reaches this table.
-   */
+  /** Crucible's own mlx-vlm server, `--width 12` on the manifest. */
+  'mlx-darwin': 0,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -354,6 +309,11 @@ export interface PagesVenueHost extends VenueHost {
    * about the manifest and says nothing about how many slots the engine has.
    */
   backend(name: string): Promise<string>;
+  /**
+   * `GET /v1/info` → `pages_engine.request.model`: the id THIS server wants on a
+   * page request. Null from one that publishes no page contract.
+   */
+  pagesModel(name: string): Promise<string | null>;
 }
 
 /** The real one: the app's routing record, the real registry and real HTTP. */
@@ -371,6 +331,10 @@ export function processPagesVenueHost(): PagesVenueHost {
     },
     async backend(name: string): Promise<string> {
       return (await (await crucibleClientFor(name, CRUCIBLE_CLIENT_NAME)).info()).host.backend;
+    },
+    async pagesModel(name: string): Promise<string | null> {
+      return (await (await crucibleClientFor(name, CRUCIBLE_CLIENT_NAME)).info())
+        .pagesEngine?.request.model ?? null;
     },
   };
 }
@@ -421,7 +385,7 @@ export interface CruciblePageReader {
   server: string;
   /** `--vlm-endpoint`: `<url>/openai/v1`. See the header for the version segment. */
   endpoint: string;
-  /** `--vlm-endpoint-model`: the Crucible id, proved resident and image-capable. */
+  /** `--vlm-endpoint-model`: the server's own id for its page reader, proved loadable and image-capable. */
   model: string;
   /** The act, named truthfully. Goes in `X-Crucible-Act`. */
   act: typeof CRUCIBLE_PAGES_ACT;
@@ -432,7 +396,7 @@ export interface CruciblePageReader {
   /** What the server's row said it is, for the run's record. `null` on a host with no block. */
   fingerprint: string | null;
   /**
-   * The backend that answered: `cuda-linux` or `llama-windows`. For the record,
+   * The backend that answered: `cuda-linux`, `mlx-darwin` or `llama-windows`. For the record,
    * and for {@link concurrency}.
    */
   backend: string;
@@ -450,14 +414,22 @@ export interface CruciblePageReader {
  *
  * In the order the refusals matter, cheapest and most final first: is the model
  * in this server's catalog at all, can this HOST serve it, does it take
- * pictures, and is it up. Every one of them is a question a 90-minute run would
+ * pictures, and can it be loaded. Every one of them is a question a 90-minute run would
  * otherwise answer on page one.
  */
 export async function resolveCruciblePageReader(
   server: string,
   host: PagesVenueHost,
-  model: string = CRUCIBLE_PAGES_MODEL,
 ): Promise<CruciblePageReader> {
+  const model = await host.pagesModel(server);
+  if (model === null) {
+    throw new CruciblePagesError(
+      'crucible_pages_model_not_offered',
+      `crucible "${server}" publishes no page reader (no pages_engine on GET /v1/info), so there `
+      + 'is no model to ask it for. Update that Crucible, or choose another server. '
+      + 'Nothing ran and no page was read.',
+    );
+  }
   const rows = await host.models(server);
   const row = rows.find((m) => m.id === model);
 
@@ -465,32 +437,21 @@ export async function resolveCruciblePageReader(
     const known = rows.map((m) => m.id).join(', ');
     throw new CruciblePagesError(
       'crucible_pages_model_not_offered',
-      `crucible "${server}" has no model "${model}", which is what this build asks for to read `
-      + `pages (${rows.length === 0 ? 'it advertises none' : `known: ${known}`}). A Crucible id is `
-      + 'its own — no HuggingFace path is ever sent — so this is a server running a build with no '
-      + 'page-reader manifest, not a name that needs translating.',
+      `crucible "${server}" names "${model}" as its page reader and does not list it `
+      + `(${rows.length === 0 ? 'it advertises no models' : `known: ${known}`}). That is the `
+      + 'server disagreeing with itself; nothing here can fix it.',
     );
   }
 
-  /*
-   * THE MAC. `dots-ocr` is in every build's catalog and has no
-   * `[backends.mlx-darwin]` block, so on an Apple Silicon host the row comes
-   * back with `backendSupported: false` and a `reason` naming the missing
-   * block. That is not a fault and must not read as one — the Mac has a page
-   * reader, it is Foundry's in-process MLX route, and PHASE3-VLM.md §7 says it
-   * stays exactly where it is.
-   */
+  // A routing fact, not a fault: another server can read these pages.
   if (!row.backendSupported) {
     throw new CruciblePagesError(
       'crucible_pages_no_backend',
-      `${CRUCIBLE_PAGES_NO_BACKEND}: crucible "${server}" cannot serve "${model}" on its own `
-      + `backend — ${row.reason ?? 'its manifest has no block for this host'}. The page reader is a `
-      + 'cuda-linux manifest on purpose (crucible models/dots-ocr.toml): Apple silicon already has '
-      + 'a page reader in MLX, and a Crucible block with an unmeasured estimate would compete with '
-      + 'a route that works. Send this conversion to a PC Crucible — rank one first in '
-      + 'Settings → Crucible Servers — or type an endpoint under Settings → AI → Reading pages, '
-      + 'which is a deliberate choice of GPU and wins over Crucible routing. '
-      + 'Nothing ran and no page was read.',
+      `${CRUCIBLE_PAGES_NO_BACKEND}: crucible "${server}" has no build of "${model}" for its own `
+      + `backend — ${row.reason ?? 'its manifest has no block for this host'}. Send this `
+      + 'conversion to another Crucible — rank one first in Settings → Crucible Servers — or type '
+      + 'an endpoint under Settings → AI → Reading pages, which is a deliberate choice of GPU and '
+      + 'wins over Crucible routing. Nothing ran and no page was read.',
     );
   }
 
@@ -514,16 +475,12 @@ export async function resolveCruciblePageReader(
     );
   }
 
-  if (!row.resident) {
-    const resident = rows.filter((m) => m.resident).map((m) => m.id);
+  // Not resident is fine: the run's queue session loads it in its turn.
+  if (!row.resident && !row.loadable) {
     throw new CruciblePagesError(
-      'crucible_pages_model_not_resident',
-      `"${model}" is not resident on crucible "${server}", so the pages cannot be read there `
-      + `(${resident.length > 0 ? `resident: ${resident.join(', ')}` : 'nothing is resident'}`
-      + `${row.loadable ? '' : `; and it is not loadable there — ${row.reason ?? 'no reason given'}`}). `
-      + 'Loading a model evicts whatever is on that card, so a conversion never does it: load it '
-      + `yourself — bookforge-tts --crucible-load --server ${server} --model ${model}, or the Load `
-      + 'button in Settings → Crucible Servers.',
+      'crucible_pages_model_not_loadable',
+      `crucible "${server}" cannot load "${model}", so the pages cannot be read there — `
+      + `${row.reason ?? 'it gave no reason'}. Nothing ran and no page was read.`,
     );
   }
 
@@ -533,15 +490,14 @@ export async function resolveCruciblePageReader(
    * Last, because it is the only check that costs a second request, and every
    * refusal above is cheaper and more final. See
    * {@link PAGE_CONCURRENCY_BY_BACKEND}: `cuda-linux` serves `--max-num-seqs 16`
-   * and gets the engine's measured twelve; `llama-windows` serves
+   * and `mlx-darwin` runs twelve wide, so both get the engine's measured twelve; `llama-windows` serves
    * `--parallel 1` and gets one, so a page's banked `seconds` is its work and
    * not its wait in llama-server's queue.
    */
   const backend = await host.backend(server);
   /*
    * A BACKEND THIS BUILD HAS NO WIDTH FOR IS READ ONE PAGE AT A TIME — it is not
-   * refused. This used to throw `crucible_pages_unknown_backend`, which is what a
-   * Mac serving pages (mlx-darwin, since 2026-09-21) would have met. One in
+   * refused. One in
    * flight is the width every engine admits, so the read works everywhere; what
    * it costs is speed on an engine that could take more, which is a pairing to
    * add to the table, not a reason to stop the book.
@@ -573,7 +529,7 @@ export async function resolveCruciblePageReader(
  * A page read holds none of those. §1 of this file's header is the reason: there
  * is no `vlm-pages` JOB — every page crosses as an ordinary chat completion with
  * a data-URI PNG in it, twelve in flight, and a chat takes no lane and holds no
- * claim. A 317-page PDF is 317 requests against one resident `dots-ocr`, and
+ * claim. A 317-page PDF is 317 requests against one resident page reader, and
  * between any two of them that server is idle by every measure it publishes.
  * Without this, the model would be unloaded and reloaded around the whole book.
  *

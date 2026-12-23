@@ -29,11 +29,10 @@
  *     re-read out of foundry's source here when the checkout is present, so the
  *     day one of them changes this fails in this repo and not in a book.
  *
- *  3. **A Mac says "page reading is the PC's", not "something broke".**
- *     `dots-ocr` has no `mlx-darwin` block ON PURPOSE, so an Apple-silicon
- *     Crucible answers with `backendSupported: false`. That refusal has to read
- *     as a routing fact with two ways forward, and the manifest's own shape is
- *     checked so this test cannot pass on a premise that stopped being true.
+ *  3. **The model is the one THE SERVER names**, never one written in here. When
+ *     dots.mocr replaced dots.ocr (Crucible 3.11.103) the old id stayed as an
+ *     alias whose row says `resident: false` while the new one is loaded, so a
+ *     hard-coded id refused every read.
  *
  *  4. **The credential is in the spawn's environment and NOWHERE else** — not
  *     on the argv, not in the log line, not in anything printable — and a
@@ -93,14 +92,14 @@ const URL = 'http://127.0.0.1:7100';
 /** A model row as `GET /v1/models` sends one, with only what this door reads. */
 function row(over) {
   return Object.assign({
-    id: 'dots-ocr',
+    id: 'dots-mocr',
     family: 'dots',
     modalities: ['text', 'image'],
     backendSupported: true,
     installed: true,
     resident: true,
     loadable: true,
-    fingerprint: 'dots-ocr@c0111ce6bc07803dbc267932ffef0ae3a51dc951',
+    fingerprint: 'dots-mocr@7c53434cd403d2e7f5f1d745eb2a2467a6473423',
   }, over || {});
 }
 
@@ -124,9 +123,11 @@ function scriptedHost(over) {
     engineUrl: async () => URL,
     models: async () => [row(), { id: 'qwen3.5-9b', modalities: ['text'], backendSupported: true, installed: true, resident: false, loadable: true, fingerprint: null }],
     // `GET /v1/info` → `host.backend`. The default is the one backend that
-    // actually serves dots-ocr through vLLM today; the llama.cpp arm is scripted
+    // actually serves the page reader through vLLM today; the llama.cpp arm is scripted
     // where it is tested.
     backend: async () => 'cuda-linux',
+    // `GET /v1/info` → `pages_engine.request.model`.
+    pagesModel: async () => 'dots-mocr',
   }, over || {});
 }
 
@@ -234,10 +235,10 @@ async function main() {
     reader = await pages.resolveCruciblePageReader('local', scriptedHost());
     assert.strictEqual(reader.server, 'local');
     assert.strictEqual(reader.endpoint, 'http://127.0.0.1:7100/openai/v1');
-    assert.strictEqual(reader.model, 'dots-ocr');
+    assert.strictEqual(reader.model, 'dots-mocr');
     assert.strictEqual(reader.act, 'pages');
     assert.strictEqual(reader.fingerprint,
-      'dots-ocr@c0111ce6bc07803dbc267932ffef0ae3a51dc951');
+      'dots-mocr@7c53434cd403d2e7f5f1d745eb2a2467a6473423');
     const map = JSON.parse(reader.env.FOUNDRY_ENDPOINT_HEADERS);
     assert.strictEqual(map['X-Crucible-Act'], 'pages');
     assert.strictEqual(map.Authorization, `Bearer ${TOKEN}`);
@@ -268,14 +269,38 @@ async function main() {
       assert.ok(line.includes('--vlm-concurrency 1'), line);
     });
 
-  await check('the two known backends are exactly the two manifests dots-ocr has blocks for', () => {
+  await check('every backend Crucible reads pages on has a paired width, the Mac included', async () => {
     assert.deepStrictEqual(
       Object.keys(pages.PAGE_CONCURRENCY_BY_BACKEND).sort(),
-      ['cuda-linux', 'llama-windows'],
+      ['cuda-linux', 'llama-windows', 'mlx-darwin'],
     );
-    // mlx-darwin is absent ON PURPOSE: dots-ocr has no mlx-darwin block, so a
-    // Mac is refused by crucible_pages_no_backend long before the table is read.
-    assert.strictEqual(pages.PAGE_CONCURRENCY_BY_BACKEND['mlx-darwin'], undefined);
+    // The Mac's page reader runs 12 wide, so it gets the engine's own twelve.
+    const mac = await pages.resolveCruciblePageReader(
+      'mac', scriptedHost({ backend: async () => 'mlx-darwin' }));
+    assert.strictEqual(mac.concurrency, 0);
+  });
+
+  await check('the model is whatever the server names, with the old alias beside it unloaded', async () => {
+    const host = scriptedHost({
+      models: async () => [
+        row({ id: 'dots-ocr', resident: false }),
+        row({ id: 'next-reader', fingerprint: 'next-reader@abc' }),
+      ],
+      pagesModel: async () => 'next-reader',
+    });
+    const placed = await pages.resolveCruciblePageReader('local', host);
+    assert.strictEqual(placed.model, 'next-reader');
+    assert.strictEqual(placed.fingerprint, 'next-reader@abc');
+  });
+
+  await check('a server that publishes no page reader is refused by name', async () => {
+    await assert.rejects(
+      () => pages.resolveCruciblePageReader('old', scriptedHost({ pagesModel: async () => null })),
+      (err) => {
+        assert.strictEqual(err.code, 'crucible_pages_model_not_offered');
+        assert.ok(err.message.includes('old'), err.message);
+        return true;
+      });
   });
 
   // A backend with no paired width used to be refused by name; it is read one
@@ -293,7 +318,7 @@ async function main() {
       { url: reader.endpoint, model: reader.model, concurrency: 0 });
     const line = argv.join(' ');
     assert.ok(line.includes('--vlm-endpoint http://127.0.0.1:7100/openai/v1'), line);
-    assert.ok(line.includes('--vlm-endpoint-model dots-ocr'), line);
+    assert.ok(line.includes('--vlm-endpoint-model dots-mocr'), line);
     assert.ok(!line.includes(TOKEN), `the token reached the command line: ${line}`);
     assert.ok(!/FOUNDRY_ENDPOINT_HEADERS/.test(line), line);
     // concurrency 0 = foundry's own default of twelve, which PHASE3-VLM.md §4
@@ -310,59 +335,31 @@ async function main() {
     }
   });
 
-  // ── 5. THE MAC, which is a routing fact and not a crash ────────────────────
-  await check('an Apple-silicon Crucible says page reading is the PC\'s, with both ways forward',
+  // ── 5. A host with no build of the page reader: a routing fact, not a crash ──
+  await check('a server with no build of the page reader says so, with both ways forward',
     async () => {
       const host = scriptedHost({
         models: async () => [row({
           backendSupported: false,
-          installed: false,
           resident: false,
           loadable: false,
           fingerprint: null,
-          reason: 'dots-ocr.toml has no mlx-darwin block; it declares [\'cuda-linux\']',
+          reason: 'dots-mocr.toml has no rocm-linux block',
         })],
       });
       await assert.rejects(
-        () => pages.resolveCruciblePageReader('mac', host),
+        () => pages.resolveCruciblePageReader('odd', host),
         (err) => {
           assert.strictEqual(err.code, 'crucible_pages_no_backend');
           assert.ok(err.message.includes(pages.CRUCIBLE_PAGES_NO_BACKEND), err.message);
           // The server's OWN reason, not a paraphrase of it.
-          assert.ok(err.message.includes('mlx-darwin'), err.message);
-          // BOTH WAYS FORWARD, or it is a dead end dressed as an explanation —
-          // and the second one CHANGED when the local page readers were deleted
-          // (docs/LEGACY-REMOVAL.md). It is no longer "turn the legacy switch
-          // on"; it is the TYPED ENDPOINT under Settings → AI → Reading pages,
-          // which survived that deletion because it is a deliberate choice of
-          // GPU and is asked before the venue decision at all.
-          assert.ok(/PC Crucible/.test(err.message), err.message);
+          assert.ok(err.message.includes('rocm-linux'), err.message);
+          assert.ok(/another Crucible/.test(err.message), err.message);
           assert.ok(/Reading pages/.test(err.message), err.message);
-          assert.ok(!/legacy|local engines/i.test(err.message),
-            `it still offers a switch that no longer exists: ${err.message}`);
-          assert.ok(err.message.includes('MLX'), err.message);
-          // And it must not read as a fault.
           assert.ok(!/\b(crash|unexpected|internal error)\b/i.test(err.message), err.message);
           return true;
         });
     });
-
-  await check('the manifest this refusal assumes still has no mlx-darwin block', () => {
-    const manifest = path.join(CRUCIBLE, 'models', 'dots-ocr.toml');
-    if (!fs.existsSync(manifest)) {
-      console.log('      (crucible checkout not here — the cross-repo half is skipped)');
-      return;
-    }
-    const toml = fs.readFileSync(manifest, 'utf8');
-    assert.ok(/^\s*id\s*=\s*"dots-ocr"/m.test(toml), 'the page-reader manifest was renamed');
-    assert.ok(/^\s*modalities\s*=\s*\[[^\]]*"image"/m.test(toml),
-      'dots-ocr no longer declares the image modality, so every page would be refused at the '
-      + 'content parts');
-    assert.ok(/^\s*\[backends\.cuda-linux\]/m.test(toml), toml.slice(0, 200));
-    assert.ok(!/^\s*\[backends\.mlx-darwin\]/m.test(toml),
-      'dots-ocr gained an mlx-darwin block — the Mac refusal in pages.ts is now wrong and a '
-      + 'Mac Crucible can read pages after all');
-  });
 
   // ── 6. Image-capable is READ, never assumed ────────────────────────────────
   await check('a text-only page model is refused, naming what IS image-capable', async () => {
@@ -381,7 +378,7 @@ async function main() {
       });
   });
 
-  await check('a server with no page-reader manifest refuses as NOT OFFERED', async () => {
+  await check('a server that names a page reader it does not list refuses as NOT OFFERED', async () => {
     const host = scriptedHost({
       models: async () => [{
         id: 'qwen3.5-9b', modalities: ['text'], backendSupported: true,
@@ -392,7 +389,7 @@ async function main() {
       () => pages.resolveCruciblePageReader('local', host),
       (err) => {
         assert.strictEqual(err.code, 'crucible_pages_model_not_offered');
-        assert.ok(err.message.includes('dots-ocr'), err.message);
+        assert.ok(err.message.includes('dots-mocr'), err.message);
         assert.ok(err.message.includes('qwen3.5-9b'), err.message);
         // No HuggingFace path is ever sent; the refusal must not suggest one.
         assert.ok(!err.message.includes('rednote-hilab'), err.message);
@@ -400,25 +397,22 @@ async function main() {
       });
   });
 
-  // ── 7. Residency is the operator's, and there is no load door here at all ──
-  await check('a page reader that is not resident refuses by name', async () => {
+  // ── 7. The run's queue session loads the model; there is no load door here ───
+  await check('a page reader that is not loaded yet is used: the session loads it', async () => {
+    const placed = await pages.resolveCruciblePageReader(
+      'local', scriptedHost({ models: async () => [row({ resident: false })] }));
+    assert.strictEqual(placed.model, 'dots-mocr');
+  });
+
+  await check('a page reader the server cannot load refuses with the server\'s reason', async () => {
     const host = scriptedHost({
-      models: async () => [
-        row({ resident: false }),
-        { id: 'qwen3.5-9b', modalities: ['text'], backendSupported: true, installed: true, resident: true, loadable: true, fingerprint: null },
-      ],
+      models: async () => [row({ resident: false, loadable: false, reason: 'no weights at /x' })],
     });
     await assert.rejects(
       () => pages.resolveCruciblePageReader('local', host),
       (err) => {
-        assert.strictEqual(err.code, 'crucible_pages_model_not_resident');
-        assert.ok(err.message.includes('dots-ocr'), err.message);
-        assert.ok(err.message.includes('local'), err.message);
-        // It must say what IS resident: "nothing is resident" and "the wrong
-        // one is" are different problems with different fixes.
-        assert.ok(err.message.includes('qwen3.5-9b'), err.message);
-        // And how to fix it by hand, because loading one is never done here.
-        assert.ok(err.message.includes('--crucible-load'), err.message);
+        assert.strictEqual(err.code, 'crucible_pages_model_not_loadable');
+        assert.ok(err.message.includes('no weights at /x'), err.message);
         return true;
       });
   });
@@ -437,7 +431,7 @@ async function main() {
       // `view` left on 2026-09-19 with the `top-ranked` rung of the decision:
       // `newJobsWaitFor` is the queue's new-row default and nothing else, so a
       // venue host has no business offering it.
-      ['backend', 'enabled', 'engineUrl', 'models', 'ping', 'server']);
+      ['backend', 'enabled', 'engineUrl', 'models', 'pagesModel', 'ping', 'server']);
   });
 
   // ── 8. The venue: one record, no silent local run ─────────────────────────
@@ -660,7 +654,7 @@ async function main() {
       let caught = null;
       try {
         await pages.withCruciblePagesLease(
-          { server, model: 'dots-ocr', act: pages.CRUCIBLE_PAGES_ACT },
+          { server, model: 'dots-mocr', act: pages.CRUCIBLE_PAGES_ACT },
           async () => { throw new Error('the conversion must never start'); },
         );
       } catch (err) { caught = err; }

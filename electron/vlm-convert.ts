@@ -69,7 +69,7 @@
  * picture anywhere — foundry's engine does — so what changes here is one URL,
  * one model id and one environment variable:
  *
- *   --vlm-endpoint <server>/openai/v1  --vlm-endpoint-model dots-ocr
+ *   --vlm-endpoint <server>/openai/v1  --vlm-endpoint-model <the server's page reader>
  *   FOUNDRY_ENDPOINT_HEADERS={"Authorization":"Bearer …","X-Crucible-Api":"1",
  *                             "X-Crucible-Act":"pages"}
  *
@@ -533,7 +533,7 @@ export interface VlmConversionPlan {
    *
    * Non-null ONLY on the Crucible venue, and it is what carries the credential
    * into the spawn. Present on the plan rather than resolved inside the run so
-   * `--dry-run` meets the same refusals — a model that is not resident, a Mac
+   * `--dry-run` meets the same refusals — a model the server cannot load, a host
    * that has no cuda-linux block — before anyone waits ninety minutes for them.
    */
   crucible: CruciblePageReader | null;
@@ -629,9 +629,9 @@ export async function planVlmConversion(
     const venue = await decideWherePagesRun(
       pagesHost, undefined, runVenueOfRow(request.runVenue));
     // Every refusal a Crucible page read can make happens HERE, before the
-    // project is resolved and long before a stage is claimed: no such model,
-    // no backend for it on that host (the Mac), not image-capable, not
-    // resident. See electron/crucible/pages.ts.
+    // project is resolved and long before a stage is claimed: no page
+    // reader, no build of it for that host, not image-capable, not
+    // loadable. See electron/crucible/pages.ts.
     crucible = await resolveCruciblePageReader(venue.server, pagesHost);
     route = {
       kind: 'endpoint',
@@ -639,7 +639,7 @@ export async function planVlmConversion(
       // the two are paired (`PAGE_CONCURRENCY_BY_BACKEND`). `0` — what a
       // `cuda-linux` server resolves to — is foundry's own measured default of
       // twelve pages in flight, which PHASE3-VLM.md §4 makes a REQUIREMENT of
-      // the manifest rather than a preference: `--max-num-seqs` on `dots-ocr`
+      // the manifest rather than a preference: `--max-num-seqs` on the page reader
       // is 16 so that twelve can actually be in flight, and freezing a copy of
       // that number here would be this build holding somebody else's GPU
       // property. A `llama-windows` server resolves to 1, because its manifest
@@ -845,7 +845,7 @@ export async function runVlmConversion(request: VlmConvertRequest): Promise<VlmC
    * them. Every time."* A page read holds nothing a Crucible can see — there is
    * no `vlm-pages` job, every page crosses as an ordinary chat completion, and a
    * chat takes no lane and holds no claim. So between page 40 and page 41 that
-   * server would see an idle card and unload `dots-ocr`, then reload it. The
+   * server would see an idle card and unload the page reader, then reload it. The
    * lease is this app saying the one fact only it has: it intends more requests
    * on this model. See `electron/crucible/pages.ts`.
    *
