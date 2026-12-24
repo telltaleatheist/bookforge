@@ -20,19 +20,19 @@
 
           @if (canMake()) {
             <!--
-              THE THREE FORMATS AS CARDS rather than a select, because this is the
-              whole question the dialog asks and a drop-down would hide two thirds
+              THE FOUR PRODUCTS AS CARDS rather than a select, because this is the
+              whole question the dialog asks and a drop-down would hide most
               of the answer behind a click. Each one says what it IS.
             -->
             <div class="kinds" role="radiogroup" aria-label="What to make">
-              @for (choice of choices; track choice.kind) {
+              @for (choice of choices; track choice.id) {
                 <button
                   class="kind"
                   role="radio"
-                  [attr.aria-checked]="kind() === choice.kind"
-                  [class.on]="kind() === choice.kind"
-                  [disabled]="noFacsimile() && choice.kind === 'pdf'"
-                  (click)="kind.set(choice.kind)"
+                  [attr.aria-checked]="picked() === choice.id"
+                  [class.on]="picked() === choice.id"
+                  [disabled]="shut(choice.id)"
+                  (click)="picked.set(choice.id)"
                 >
                   <span class="kind-name">{{ choice.label }}</span>
                   <span class="kind-note">{{ choice.blurb }}</span>
@@ -62,8 +62,8 @@
               -->
               @if (arrivedAsBook()) {
                 <p class="note">
-                  No facsimile of this one. A facsimile reprints a scan's own photographed pages as
-                  real text, and this book came to you as a book — there are no pages of it anywhere,
+                  No PDF of this one. Both PDFs are made of scanned pages, and this book came to you as
+                  a book — there are no pages of it anywhere,
                   only its words. The EPUB and the plain text are made from those.
                 </p>
               } @else {
@@ -75,14 +75,20 @@
               }
             }
 
-            @if (kind() === 'txt') {
+            @if (picked() === 'txt') {
               <p class="note">
                 Plain text is the book with the markup taken off — headings, paragraphs, and
                 footnotes as [1] at the end of each chapter. Pictures do not survive it, and
                 Foundry cannot open a text file in a tab: it lands under this project, and its
                 row in the library reveals the file.
               </p>
-            } @else if (kind() === 'pdf') {
+            } @else if (picked() === 'scan') {
+              <p class="note">
+                Your scanned pages, exactly as they are, with the words that were read laid over the
+                printed ones where you cannot see them. Search it, highlight a line, copy a paragraph.
+                Edits and translations are not in it: it says what the page says.
+              </p>
+            } @else if (picked() === 'pdf') {
               <p class="note">
                 The same pages, reprinted as real text: same page size, same layout, every line
                 set where it was printed — but as type rather than as a photograph. It stays
@@ -174,7 +180,7 @@
             <p class="note">
               An export is built out of what the vision model read off the pages, and nobody has
               read these pages. That is the one step that costs anything — after it, you can make
-              any of the three from the same reading, as often as you like, for nothing.
+              any of these from the same reading, as often as you like, for nothing.
             </p>
           }
         </div>

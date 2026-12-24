@@ -14,6 +14,15 @@ import { StageService } from '../../core/stage.service';
 import { UiService } from '../../core/ui.service';
 import { api } from '../../core/foundry';
 
+/** One card. `id` tells the two PDFs apart; `kind` is the format they share. */
+interface Choice {
+  id: ConversionKind | 'scan';
+  kind: ConversionKind;
+  label: string;
+  blurb: string;
+  keepScan?: true;
+}
+
 /**
  * Export — the finished book, in the form you want to keep it in.
  *
@@ -228,19 +237,23 @@ export class ExportDialogComponent {
     (this.readingDone() || this.arrivedAsBook()) && !this.onImport());
 
   /**
-   * The three products, named as PRODUCTS.
+   * The four products, named as PRODUCTS.
    *
    * "Facsimile PDF" and not "PDF": the word is the user's, and it is doing real
    * work. A PDF export of a scanned book could mean two completely different
    * things — a copy of the photographs, or the bank set back onto pages as type —
    * and only the second one is a production rather than a file copy
-   * (docs/DERIVED-BOOK.md §4). Naming it facsimile is what stops somebody
-   * building a page-image exporter nobody asked for.
+   * (docs/DERIVED-BOOK.md §4).
+   *
+   * The scan itself has its own card, "Searchable PDF" (Owen, 2026-12-24): the pages
+   * untouched, with the words laid over the printed ones, unseen. It is a `pdf` to
+   * everything downstream, so what tells the two apart is `keepScan`.
    */
-  protected readonly choices: readonly { kind: ConversionKind; label: string; blurb: string }[] = [
-    { kind: 'epub', label: 'EPUB', blurb: 'The book, in chapters, for a reader.' },
-    { kind: 'pdf', label: 'Facsimile PDF', blurb: 'The same pages, reprinted as real text.' },
-    { kind: 'txt', label: 'Plain text', blurb: 'The words, with the markup taken off.' },
+  protected readonly choices: readonly Choice[] = [
+    { id: 'epub', kind: 'epub', label: 'EPUB', blurb: 'The book, in chapters, for a reader.' },
+    { id: 'scan', kind: 'pdf', keepScan: true, label: 'Searchable PDF', blurb: 'The scanned pages as they are, with text you can search and copy.' },
+    { id: 'pdf', kind: 'pdf', label: 'Facsimile PDF', blurb: 'The same pages, reprinted as real text.' },
+    { id: 'txt', kind: 'txt', label: 'Plain text', blurb: 'The words, with the markup taken off.' },
   ];
 
   /**
@@ -306,7 +319,8 @@ export class ExportDialogComponent {
   );
 
   /** EPUB unless asked otherwise — it is the format this app can also read. */
-  protected readonly kind = signal<ConversionKind>('epub');
+  protected readonly picked = signal<Choice['id']>('epub');
+  private readonly choice = computed(() => this.choices.find((choice) => choice.id === this.picked())!);
   protected readonly problem = signal<string | null>(null);
   /**
    * True from the press to the settle — the plan AND the run, because the run
@@ -337,7 +351,7 @@ export class ExportDialogComponent {
      * selection that is now a disabled card — and would press Export to be told
      * by main what the card in front of them already said.
      */
-    effect(() => { if (this.noFacsimile() && this.kind() === 'pdf') this.kind.set('epub'); });
+    effect(() => { if (this.shut(this.picked())) this.picked.set('epub'); });
   }
 
   /**
@@ -358,9 +372,13 @@ export class ExportDialogComponent {
     return this.projects.nameFor(filePath);
   }
 
-  /** What a kind is CALLED, out of the one table the cards are drawn from. */
-  private labelFor(kind: ConversionKind): string {
-    return this.choices.find((choice) => choice.kind === kind)?.label ?? 'document';
+  /**
+   * Which cards are dead here. A book that arrived as a book has no pages for
+   * either PDF; under a translation only the facsimile goes, because the searchable
+   * PDF is the scan and says what the scan prints.
+   */
+  protected shut(id: Choice['id']): boolean {
+    return id === 'pdf' ? this.noFacsimile() : id === 'scan' && this.arrivedAsBook();
   }
 
   protected openDocument(): void {
@@ -420,7 +438,7 @@ export class ExportDialogComponent {
      * through to the old path, which will refuse it with the plan's own
      * sentence rather than this dialog inventing one.
      */
-    if (this.kind() === 'epub') {
+    if (this.picked() === 'epub') {
       const project = this.projects.projectFor(input);
       if (project !== null) {
         this.ui.openMintMeta({ mode: 'mint', projectDir: project.dir, inputPath: input });
@@ -431,8 +449,8 @@ export class ExportDialogComponent {
     this.busy.set(true);
     this.problem.set(null);
     try {
-      const kind = this.kind();
-      const plan = await api.workspace.planExport(input, kind, this.aim());
+      const { kind, label, keepScan } = this.choice();
+      const plan = await api.workspace.planExport(input, kind, this.aim(), keepScan);
       const request: JobRequest = {
         kind,
         // The pixels, as always: main resolves the archived original rather than
@@ -491,8 +509,8 @@ export class ExportDialogComponent {
         const added = await this.queue.enqueue(request);
         this.notices.notice.set(
           added === 'already'
-            ? `The ${this.labelFor(kind)} of ${this.nameFor(input)} is already queued.`
-            : `Queued the ${this.labelFor(kind)} — it will be made when the step it comes from `
+            ? `The ${label} of ${this.nameFor(input)} is already queued.`
+            : `Queued the ${label} — it will be made when the step it comes from `
               + 'finishes.',
         );
         this.ui.closeExport();
@@ -504,15 +522,15 @@ export class ExportDialogComponent {
 
       if (job.state === 'held' || job.state === 'queued' || job.state === 'running') {
         // Main's dedupe handed back the row that is already writing this file.
-        this.problem.set(`The ${this.labelFor(kind)} of ${this.nameFor(input)} is already being made.`);
+        this.problem.set(`The ${label} of ${this.nameFor(input)} is already being made.`);
         return;
       }
       if (job.state === 'failed') {
-        this.problem.set(job.error ?? `The ${this.labelFor(kind)} could not be made.`);
+        this.problem.set(job.error ?? `The ${label} could not be made.`);
         return;
       }
       if (job.state === 'cancelled') {
-        this.problem.set(`The ${this.labelFor(kind)} was stopped before it finished. `
+        this.problem.set(`The ${label} was stopped before it finished. `
           + 'Nothing was filed — export again whenever you like.');
         return;
       }

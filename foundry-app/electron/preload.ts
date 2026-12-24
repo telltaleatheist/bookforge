@@ -156,8 +156,8 @@ const api: FoundryApi = {
     // `from` IS THE ROW THE PRESS NAMED, and `undefined` crosses as `undefined` —
     // which is what every caller that does not send one has always sent. See
     // `FoundryApi.workspace.planExport`.
-    planExport: (inputPath, kind, from) =>
-      ipcRenderer.invoke('workspace:plan-export', inputPath, kind, from),
+    planExport: (inputPath, kind, from, keepScan) =>
+      ipcRenderer.invoke('workspace:plan-export', inputPath, kind, from, keepScan),
     planTranslation: (inputPath, targetLanguage, from) =>
       ipcRenderer.invoke('workspace:plan-translation', inputPath, targetLanguage, from),
     planSimplification: (inputPath, mode, from) =>

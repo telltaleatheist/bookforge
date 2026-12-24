@@ -206,7 +206,7 @@ export function groups(this: OpenDocumentsComponent) {
     const terminals: Row[] = [];
     for (const made of project.exports) {
       const path = joinIn(project.dir, made.file);
-      const label = exportLabel(made.kind);
+      const label = exportLabel(made.kind, made.keepScan);
       const already = mine.find((row) => fold(row.path) === fold(path)) ?? null;
       if (already !== null) claimed.add(already.key);
       terminals.push({

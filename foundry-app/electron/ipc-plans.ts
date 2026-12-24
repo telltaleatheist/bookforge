@@ -63,7 +63,8 @@ export function registerPlanDoors(): void {
    */
   ipcMain.handle(
     'workspace:plan-export',
-    (_event, inputPath: string, kind: ConversionKind, from?: string) => planExportFrom(inputPath, kind, from),
+    (_event, inputPath: string, kind: ConversionKind, from?: string, keepScan?: boolean) =>
+      planExportFrom(inputPath, kind, from, keepScan),
   );
   /*
    * A translation is asked ABOUT a file the renderer already has open, so the

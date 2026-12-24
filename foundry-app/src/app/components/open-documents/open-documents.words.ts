@@ -550,10 +550,10 @@ export const EXPORT_LABEL_OF: Readonly<Partial<Record<Job['kind'], ProjectDocume
   pdf: 'pdf',
 };
 
-export function exportLabel(kind: ProjectDocumentKind): string {
+export function exportLabel(kind: ProjectDocumentKind, keepScan = false): string {
   if (kind === 'epub') return 'EPUB';
   if (kind === 'txt') return 'Plain text';
-  return 'Facsimile PDF';
+  return keepScan ? 'Searchable PDF' : 'Facsimile PDF';
 }
 
 /**
