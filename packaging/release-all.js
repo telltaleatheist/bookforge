@@ -66,6 +66,9 @@ if (head !== remote) {
 // npm ci first: the version is counted by the vendored @owen/app-updater, and the
 // one installed may be older than the commit being released.
 run('npm ci --no-audit --no-fund');
+// And the book window's own copy: its main-process half compiles against foundry-app/node_modules, and the
+// one there may hold an older foundry-core than the commit being released (2.12.0 stopped on it).
+run('npm ci --no-audit --no-fund --prefix foundry-app');
 const version = out('node packaging/app-version.js');
 console.log(`\n[release-all] BookForge ${version} from ${out('git rev-parse --short HEAD')}`);
 
