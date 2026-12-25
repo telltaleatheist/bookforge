@@ -591,6 +591,9 @@
           on the paper rather than on the notice strip, and why it is a list of
           sentences rather than a count.
         -->
+        @if (unread(); as said) {
+          <div class="sheet unread"><p>{{ said }}</p></div>
+        }
         @if (unplaced().length > 0) {
           <div class="sheet unplaced">
             <p class="lede">

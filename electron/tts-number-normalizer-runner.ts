@@ -28,6 +28,7 @@ import { CrucibleBusy, CrucibleUnreachable } from '@crucible/client';
 import { estimateNumCtxForBudget, extractAnswer } from './ai-bridge.js';
 import { asSessionWait, takeCrucibleLease, type CrucibleLease } from './crucible/lease.js';
 import { CRUCIBLE_CLIENT_NAME, crucibleClientFor } from './crucible/servers.js';
+import { samplingFor } from './crucible/sampling.js';
 import { isUpstreamModelId } from './crucible/text-acts.js';
 import { decideWhereTextActRuns, modelForAct, processTextVenueHost } from './crucible/text-venue.js';
 import { CRUCIBLE_BATCH_QUEUE } from '../shared/crucible/server-queue.js';
@@ -127,12 +128,13 @@ export async function createCrucibleNormalizerRunner(
       }
       await hold();
       const client = await crucibleClientFor(server, CRUCIBLE_CLIENT_NAME, CRUCIBLE_BATCH_QUEUE);
+      const sampling = await samplingFor(client, server, model, NUMBER_TEMPERATURE);
       for (let attempt = 1; ; attempt += 1) {
         try {
           const reply = await client.chat({
             model,
             act: ACT,
-            temperature: NUMBER_TEMPERATURE,
+            ...sampling,
             maxTokens: NUMBER_MAX_TOKENS,
             thinking: false,
             messages: [

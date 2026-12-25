@@ -291,6 +291,8 @@
       muted register the sheet already uses for what the app is telling you
       about the book rather than what the book says.
     */
+    .unread { margin-bottom: 0.75rem; }
+    .unread p { margin: 0; text-indent: 0; }
     .unplaced { margin-bottom: 0.75rem; }
     .unplaced .lede { margin: 0 0 0.4rem; text-indent: 0; color: var(--ink-muted); }
     .unplaced ul { margin: 0; padding-left: 1.1rem; color: var(--ink-muted); }

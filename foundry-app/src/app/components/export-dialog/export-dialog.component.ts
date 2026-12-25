@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 
+import { unreadSaid } from '@owen/foundry-core/shared/book';
 import { qualify } from '@owen/foundry-core/shared/documents';
 import { translationInEffect } from '@owen/foundry-core/shared/ledger';
 import { carriedFromPlan } from '@owen/foundry-core/shared/pipeline';
@@ -330,6 +331,9 @@ export class ExportDialogComponent {
    */
   protected readonly busy = signal(false);
 
+  /** The pages missing from this book, said before it is exported; null where none are. */
+  protected readonly unread = signal<string | null>(null);
+
   constructor() {
     // A stale complaint about the last document, cleared when the source moves.
     effect(() => {
@@ -345,6 +349,17 @@ export class ExportDialogComponent {
      * `ensure` is silent and idempotent — a project already held is a no-op.
      */
     effect(() => { this.ledger.ensure(this.project()?.dir ?? null); });
+    // The book itself knows which pages it lacks, so it is asked, once per project shown here.
+    effect(() => {
+      const dir = this.canMake() ? this.project()?.dir ?? null : null;
+      this.unread.set(null);
+      if (dir === null || api === null) return;
+      void api.book.load(dir).then((outcome) => {
+        if (this.project()?.dir !== dir || !outcome.ok) return;
+        const pages = outcome.unread ?? [];
+        if (pages.length > 0) this.unread.set(unreadSaid(pages));
+      }, () => { /* A book that will not load is refused by the export itself, in its own words. */ });
+    });
     /*
      * AND THE CHOICE FOLLOWS THE BOUND. A person who picked the facsimile over
      * the reading and then clicked onto the translation would be left holding a

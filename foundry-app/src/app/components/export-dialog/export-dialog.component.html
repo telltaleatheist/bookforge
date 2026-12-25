@@ -146,6 +146,8 @@
               book has moved on.
             </p>
 
+            @if (unread(); as said) { <p class="note">{{ said }}</p> }
+
             @if (problem(); as reason) {
               <p class="problem">{{ reason }}</p>
             }

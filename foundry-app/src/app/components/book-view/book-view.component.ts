@@ -20,6 +20,7 @@ import {
 import { analysisCategoryHue } from '@owen/foundry-core/shared/analysis-categories';
 import { PDF_BLOCK_CATEGORIES, pdfCategoryColour, pdfCategoryLabel } from '@owen/foundry-core/shared/categories';
 import type { BookLoad, BookRow } from '@owen/foundry-core/shared/book';
+import { unreadSaid } from '@owen/foundry-core/shared/book';
 import { OriginalPanelComponent } from './original-panel.component';
 // The reader's words for the three rewrites, and the only copy of them: the
 // dialog's cards, the queue's row and this pane's sentences all print the same
@@ -131,6 +132,12 @@ export class BookViewComponent {
    * would have said it to somebody who was still reading the title.
    */
   protected readonly unplaced = computed<readonly string[]>(() => this.book()?.unplaced ?? []);
+
+  /** The pages no model could read, as the sentence that says so, or null (`BookLoad.unread`). */
+  protected readonly unread = computed<string | null>(() => {
+    const pages = this.book()?.unread ?? [];
+    return pages.length === 0 ? null : unreadSaid(pages);
+  });
 
   /** The blocks the user has picked. Purely visual, and purely this pane's. */
   protected readonly chosen = signal<ReadonlySet<string>>(new Set());

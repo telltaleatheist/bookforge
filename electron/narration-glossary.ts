@@ -99,6 +99,7 @@ import { requestNeed } from '@owen/foundry-core/node/context-need';
 import { asSessionWait, takeCrucibleLease, type CrucibleLease } from './crucible/lease';
 import { CRUCIBLE_CLIENT_NAME, crucibleClientFor } from './crucible/servers';
 import { CRUCIBLE_BATCH_QUEUE } from '../shared/crucible/server-queue';
+import { samplingFor } from './crucible/sampling';
 import { isUpstreamModelId } from './crucible/text-acts';
 import { modelForAct, processTextVenueHost } from './crucible/text-venue';
 import { renameWithRetry } from './fs-retry';
@@ -974,10 +975,11 @@ async function withWeather<T>(signal: AbortSignal, call: () => Promise<T>): Prom
 function chatAsker(server: string, model: string, signal: AbortSignal): GlossaryAsker {
   return async (form, secondLook, focus) => {
     const client = await crucibleClientFor(server, CRUCIBLE_CLIENT_NAME, CRUCIBLE_BATCH_QUEUE);
+    const sampling = await samplingFor(client, server, model, 0);
     const reply = await withWeather(signal, () => client.chat({
       model,
       act: 'analysis',
-      temperature: 0,
+      ...sampling,
       maxTokens: MEANINGS_ANSWER_TOKENS,
       thinking: false,
       messages: [

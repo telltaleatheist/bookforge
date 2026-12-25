@@ -2673,6 +2673,8 @@ async function crucibleChatAttempt(
 
   try {
     const client = await crucibleClient(server);
+    const { samplingFor } = await import('./crucible/sampling.js');
+    const sampling = await samplingFor(client, server, model, options.temperature);
     try {
       const answer = await client.chat({
         model,
@@ -2681,7 +2683,7 @@ async function crucibleChatAttempt(
           { role: 'system', content: options.system },
           { role: 'user', content: options.user },
         ],
-        temperature: options.temperature,
+        ...sampling,
         maxTokens: options.maxTokens,
         thinking: false,
         queue,
