@@ -74,6 +74,8 @@
     }
 
     .slot { position: relative; }
+    /* Every page in hand, so a set that moves together is seen to. */
+    .slot.carried { opacity: 0.45; }
     /*
       The landing is a line down the leading edge rather than a gap that opens
       up: an insertion that reflows the whole grid moves every other card out

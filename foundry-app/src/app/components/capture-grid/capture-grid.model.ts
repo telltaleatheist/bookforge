@@ -98,8 +98,8 @@ export const PAGE_MIME = 'application/x-foundry-capture-page';
  * rubber band.
  *
  * So a click chooses, ctrl and meta toggle, shift takes the run, and OPENING is
- * a double-click or Enter. The marquee is untouched and still starts anywhere
- * on the table, because at fifty-two cards almost every pixel is a card.
+ * a double-click or Enter. The marquee starts in the space between the cards: a
+ * drag that begins on a card carries it, and the whole chosen set with it.
  *
  * The one number that moves between the two worlds is what "one selected" means
  * for Enter: PHOTOGRAPHS, not cards, through the same fold the menu and the
@@ -170,4 +170,21 @@ export const SCROLL_STEP = 16;
 /** Whether a drag carries files from outside the app rather than a page card. */
 export function carriesFiles(event: DragEvent): boolean {
   return event.dataTransfer?.types.includes('Files') === true;
+}
+
+/**
+ * The pages with the carried ones set down together at `to`, in the order they
+ * already had, or null when that moves nothing: an identical arrangement would
+ * mark the project changed for a gesture that did not change it.
+ *
+ * `to` is an insertion index into the list AS IT STANDS, so every carried page
+ * in front of it shifts it down by one.
+ */
+export function rearranged(ids: readonly string[], carried: readonly string[], to: number): string[] | null {
+  const hand = new Set(carried);
+  const moving = ids.filter((id) => hand.has(id));
+  const front = ids.slice(0, to).filter((id) => !hand.has(id));
+  const behind = ids.slice(to).filter((id) => !hand.has(id));
+  const next = [...front, ...moving, ...behind];
+  return next.every((id, at) => id === ids[at]) ? null : next;
 }

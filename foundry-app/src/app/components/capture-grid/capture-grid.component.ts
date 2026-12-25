@@ -43,7 +43,7 @@ export class CaptureGridComponent {
   }
 
   /** The page ids the marquee has chosen, in grid order. */
-  protected readonly chosen = signal<readonly string[]>([]);
+  readonly chosen = signal<readonly string[]>([]);
   /**
    * THE PHOTOGRAPHS THOSE PAGES ARE ON, which is what removal actually takes.
    *
@@ -77,39 +77,58 @@ export class CaptureGridComponent {
   /**
    * A press on the table, which might become a sweep and might stay a click.
    *
-   * IT DOES NOT DECIDE YET. At twenty-seven cards almost every pixel of the
-   * table is a card, so a marquee that only started on empty space would be a
-   * marquee nobody could start. The press is remembered, the band appears once
-   * the pointer has actually travelled, and a card's own click still fires when
-   * it has not -- so the two gestures share a starting position and separate on
-   * evidence rather than on where the finger landed.
+   * IT STARTS IN THE SPACE BETWEEN CARDS. A card is picked up by the drag that
+   * begins on it, and a sweep begun in the same press used to choose that one
+   * card in the pixels before the drag took over, so a highlighted set was down
+   * to one by the time it moved (Owen, 2026-12-24).
+   *
+   * THE START IS KEPT IN THE TABLE'S OWN COORDINATES, scroll included, because
+   * the band is drawn inside what scrolls. It was measured from the visible
+   * corner, and on a scrolled table it was drawn a screen above the hand.
    */
   protected startSweep(event: PointerEvent): void {
     if (event.button !== 0) return;
     this.menu.set(null);
-    this.sweepFrom = { x: event.clientX, y: event.clientY };
     this.sweptFar = false;
+    const onCard = event.target instanceof Element && event.target.closest('[data-id]') !== null;
+    this.sweepFrom = onCard ? null : this.inTable(event);
   }
 
   protected moveSweep(event: PointerEvent): void {
     const from = this.sweepFrom;
     if (from === null) return;
-    const travelled = Math.hypot(event.clientX - from.x, event.clientY - from.y);
+    const at = this.inTable(event);
+    if (at === null) return;
+    const travelled = Math.hypot(at.x - from.x, at.y - from.y);
     // Below the threshold this is still a click with a shaky hand.
     if (!this.sweptFar && travelled < SWEEP_STARTS_AT) return;
     this.sweptFar = true;
 
-    const table = this.tableBox();
-    if (table === null) return;
-    const left = Math.min(from.x, event.clientX);
-    const top = Math.min(from.y, event.clientY);
-    this.band.set({
-      left: left - table.left,
-      top: top - table.top,
-      width: Math.abs(event.clientX - from.x),
-      height: Math.abs(event.clientY - from.y),
-    });
-    this.chosen.set(this.within(left, top, Math.abs(event.clientX - from.x), Math.abs(event.clientY - from.y)));
+    const left = Math.min(from.x, at.x);
+    const top = Math.min(from.y, at.y);
+    const width = Math.abs(at.x - from.x);
+    const height = Math.abs(at.y - from.y);
+    this.band.set({ left, top, width, height });
+    // The cards are measured on the screen, so the band is put back there to meet them.
+    this.chosen.set(this.within(left + event.clientX - at.x, top + event.clientY - at.y, width, height));
+  }
+
+  /** The pointer in the coordinates the band is drawn in: from the table's corner, scroll included. */
+  private inTable(event: PointerEvent): { x: number; y: number } | null {
+    const table = this.tableEl();
+    if (table === null) return null;
+    const box = table.getBoundingClientRect();
+    return {
+      x: event.clientX - box.left - table.clientLeft + table.scrollLeft,
+      y: event.clientY - box.top - table.clientTop + table.scrollTop,
+    };
+  }
+
+  /** The browser took the press for a drag: the sweep is off, and what is chosen stays chosen. */
+  protected dropSweep(): void {
+    this.sweepFrom = null;
+    this.sweptFar = false;
+    this.band.set(null);
   }
 
   protected endSweep(event: PointerEvent): void {
@@ -142,10 +161,6 @@ export class CaptureGridComponent {
       if (overlaps && id !== null) chosen.push(id);
     }
     return chosen;
-  }
-
-  private tableBox(): DOMRect | null {
-    return this.tableEl()?.getBoundingClientRect() ?? null;
   }
 
   /**
@@ -475,7 +490,8 @@ export class CaptureGridComponent {
    */
   protected readonly landing = signal<number | null>(null);
   protected readonly hot = signal(false);
-  carrying: string | null = null;
+  /** The pages in hand, in grid order: the chosen ones when the drag began on one of them. */
+  carrying: readonly string[] | null = null;
 
   protected pickUp(event: DragEvent, id: string): void { return carry.pickUp.call(this, event, id); }
 

@@ -1,11 +1,13 @@
 /**
  * capture-grid.carry — carrying cards across the table: picking up, landing, putting down, and chasing the edge.
  */
-import { PAGE_MIME, SCROLL_BAND, SCROLL_STEP, carriesFiles } from './capture-grid.model';
+import { PAGE_MIME, SCROLL_BAND, SCROLL_STEP, carriesFiles, rearranged } from './capture-grid.model';
 import type { CaptureGridComponent } from './capture-grid.component';
 
 export function pickUp(this: CaptureGridComponent, event: DragEvent, id: string): void {
-  this.carrying = id;
+  // A highlighted card brings the whole highlighted set; any other comes alone.
+  const chosen = this.chosen();
+  this.carrying = chosen.includes(id) ? chosen : [id];
   event.dataTransfer?.setData(PAGE_MIME, id);
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
 }
@@ -66,18 +68,8 @@ export function landOnTable(this: CaptureGridComponent, event: DragEvent): void 
   event.stopPropagation();
 
   const ids = this.cards().map((card) => card.id);
-  const from = ids.indexOf(carried);
-  if (from === -1) return;
-  // Landing on either side of where it already is moves nothing, and emitting
-  // an identical arrangement would mark the project changed for a gesture that
-  // did not change it.
-  if (to === from || to === from + 1) return;
-
-  const rest = ids.filter((id) => id !== carried);
-  // The insertion is an index into the ORIGINAL list; once the carried card is
-  // removed, every position after it shifts down by one.
-  const at = from < to ? to - 1 : to;
-  this.reorder.emit([...rest.slice(0, at), carried, ...rest.slice(at)]);
+  const moved = rearranged(ids, carried, to);
+  if (moved !== null) this.reorder.emit(moved);
 }
 
 export function putDown(this: CaptureGridComponent): void {
