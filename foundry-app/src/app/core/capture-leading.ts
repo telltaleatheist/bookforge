@@ -4,7 +4,8 @@
 import type { CapturePhoto, CaptureRecipe, CaptureSplit, CaptureStanding } from '@owen/foundry-core/shared/types';
 import { turnQuad, turnsOf, WHOLE_FRAME } from '@owen/foundry-core/shared/capture';
 import { announce, handedBack, orderFor } from './capture-outcomes';
-import { turned, isComplete, placed, dressed, paritiesOf, parityOf, linesFor, standings, withCut, following, uncropped, rejoined, seated, cutWith, standingOf, wearing } from './capture-geometry';
+import { isLost, turned, isComplete, placed, dressed, paritiesOf, parityOf, linesFor, standings, withCut, following, uncropped, rejoined, seated, cutWith, ledFrom, wearing } from './capture-geometry';
+import { fitted } from '@owen/foundry-core/shared/lineup';
 import type { CaptureService } from './capture.service';
 
 /**
@@ -37,7 +38,8 @@ export function bookCutFor(this: CaptureService, photoId: string): CaptureSplit 
   // A cut with no crop beside it is a state the passes cannot write -- the
   // crop pass lifts both off one photograph and the split pass adds a cut to
   // a crop already committed -- so this is the one condition, not a second.
-  return lines?.cut ?? null;
+  const photo = recipe.photos.find((one) => one.id === photoId);
+  return (lines === undefined || photo === undefined ? lines : fitted(lines, photo))?.cut ?? null;
 }
 
 /*
@@ -95,6 +97,8 @@ export function matchTheOthers(this: CaptureService, photoId: string): void {
     const photos = recipe.photos.map((photo) => {
       if (photo.id !== photoId) return photo;
       const follower = following(photo);
+      // Asked for by name, so a photograph the book was not found in goes under the guides as it was taken.
+      if (standing?.from !== undefined && isLost(photo, standing)) follower.lies = { x: standing.from.x, y: standing.from.y, size: standing.from.size };
       return standing === undefined ? follower : wearing(follower, standing) ?? follower;
     });
     // A standing carries a cut, so returning to it can change how many pages
@@ -190,7 +194,7 @@ export function followAllAgain(this: CaptureService): void {
       if (!cutting) return { wear: (one) => wearing(one, lines) };
       const cut = lines.cut;
       if (cut === undefined) return null;
-      return { wear: (one) => cutWith(one, cut, false) };
+      return { wear: (one) => (isLost(one, lines) ? null : cutWith(one, fitted(lines, one).cut ?? cut, false)) };
     });
     this.notices.notice.set(handedBack(mine.size, applied));
     // A standing carries a cut, so a hand-back can change how many pages a
@@ -273,7 +277,7 @@ export function leadTheBook(this: CaptureService, photoId: string, what: 'crop' 
      */
 
     if (what === 'crop') {
-      const standing = standingOf(photo);
+      const standing = ledFrom(photo, linesFor(recipe.book, parities.get(photoId) ?? 'odd'));
       const crop = standing.crop;
       // `standingOf` always lifts one; the narrowing is the type's, not a
       // state this can be in.
@@ -307,7 +311,8 @@ export function leadTheBook(this: CaptureService, photoId: string, what: 'crop' 
      * lifting a whole standing off it here would quietly replace the book's
      * crop, already worn by every follower, with one outlier's.
      */
-    const cut = photo.split ?? undefined;
+    // Kept in the book's own terms, and worn by each photograph in its own.
+    const cut = photo.split === null ? undefined : ledFrom(photo, linesFor(recipe.book, parities.get(photoId) ?? 'odd')).cut;
     /*
      * THE CUT LANDS ON THE SCOPE'S STANDING, AND AN *ALL* CUT LANDS ON ALL
      * THREE (Wave 51b).
@@ -340,7 +345,13 @@ export function leadTheBook(this: CaptureService, photoId: string, what: 'crop' 
     const { photos } = dressed(
       recipe,
       (one) => (inReach(one)
-        ? { wear: (worn, leading) => (cut === undefined ? rejoined(worn) : cutWith(worn, cut, false, !leading)) }
+        ? { wear: (worn, leading) => {
+          if (cut === undefined) return rejoined(worn);
+          if (leading) return cutWith(worn, photo.split ?? cut, false, false);
+          const from = linesFor(recipe.book, parities.get(worn.id) ?? 'odd')?.from;
+          if (from !== undefined && worn.lies === undefined) return null;
+          return cutWith(worn, fitted({ cut, ...(from === undefined ? {} : { from }) }, worn).cut ?? cut, false);
+        } }
         : null),
       photoId,
     );

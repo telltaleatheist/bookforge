@@ -2,9 +2,10 @@
  * capture-applying — applying crops and cuts to the photographs, and saving the recipe.
  */
 import type { CapturePhoto, CaptureRecipe } from '@owen/foundry-core/shared/types';
+import { fitted } from '@owen/foundry-core/shared/lineup';
 import { api } from './foundry';
 import { ApplyOutcome, announce, SAVE_AFTER_MS, orderFor } from './capture-outcomes';
-import { isComplete, placed, dressed, linesFor, cutWith, standingOf, wearing } from './capture-geometry';
+import { isLost, isComplete, placed, dressed, linesFor, cutWith, standingOf, wearing } from './capture-geometry';
 import type { CaptureService } from './capture.service';
 
 /**
@@ -242,8 +243,8 @@ export function applyCuts(this: CaptureService): ApplyOutcome {
       const lines = linesFor(recipe.book, parity);
       const crop = lines?.crop;
       const cut = lines?.cut;
-      if (crop === undefined || cut === undefined) return null;
-      return { wear: (one) => cutWith(one, cut, false) };
+      if (lines === undefined || crop === undefined || cut === undefined) return null;
+      return { wear: (one) => (isLost(one, lines) ? null : cutWith(one, fitted(lines, one).cut ?? cut, false)) };
     });
     outcome = { applied, skipped: skipped.length };
     this.notices.notice.set(applied === 0 && skipped.length === 0

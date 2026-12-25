@@ -1,6 +1,7 @@
 /**
  * capture-view.tools — the light table's acts: opening a tool or a page, crops and turns, resets, and starting the mint.
  */
+import { isLost } from '../../core/capture-geometry';
 import { signal } from '@angular/core';
 import type { CaptureQuad } from '@owen/foundry-core/shared/types';
 import type { FractionQuad } from '@owen/foundry-core/browser/geometry';
@@ -152,7 +153,9 @@ export function lead(this: CaptureViewComponent, photoId: string): void {
  * page that is corrected later is corrected by itself, and going back to it can never move the pages around it.
  */
 export function leads(this: CaptureViewComponent, photoId: string): boolean {
-  return this.global() && this.captures.recipe()?.photos.find((photo) => photo.id === photoId)?.complete !== true;
+  const photo = this.captures.recipe()?.photos.find((one) => one.id === photoId);
+  // One the book was not found in is cropped for itself: its lines would mean nothing on the others.
+  return this.global() && photo?.complete !== true && !(photo !== undefined && isLost(photo, this.captures.standingFor(photoId)));
 }
 
 /** Check this page off and go on to the next one. */
@@ -365,4 +368,17 @@ export async function startMint(this: CaptureViewComponent): Promise<void> {
   if (step === null) return;
   await this.captures.refreshMintedFrom();
   await this.ledger.refresh(this.tab().path);
+}
+
+/** Line the photographs up under new guides. Asked first where the book already has guides, because they are replaced. */
+export async function lineUp(this: CaptureViewComponent): Promise<void> {
+  const agreed = !this.captures.anyCrop() || await this.confirm.ask({
+    message: 'Line up the photos and place new guides?',
+    detail: [
+      'Foundry finds the book in each photo, places one set of guides around its pages, and moves and sizes every photo to sit under them.',
+      'The global guides you have now are replaced. Pages you finalized or set by hand keep their points.',
+    ],
+    confirm: 'Line them up',
+  });
+  if (agreed) this.captures.lineUp();
 }

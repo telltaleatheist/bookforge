@@ -3,6 +3,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import type {
   CaptureIntaken,
   CaptureIntakeProgress,
+  CaptureLie,
   CaptureLines,
   CapturePage,
   CapturePhoto,
@@ -30,6 +31,7 @@ import * as intaking from './capture-intake';
 import * as costing from './capture-costs';
 import * as leading_ from './capture-leading';
 import * as editing from './capture-editing';
+import * as lineup from './capture-lineup';
 import * as applying from './capture-applying';
 
 /**
@@ -399,6 +401,9 @@ export class CaptureService {
 
   setQuads(photoId: string, quads: readonly CaptureQuad[], mine?: Parameters<typeof editing.setQuads>[2]): void { return editing.setQuads.call(this, photoId, quads, mine); }
 
+  lineUp(): void { return lineup.lineUp.call(this); }
+  placePhoto(photoId: string, lie: CaptureLie): void { return lineup.placePhoto.call(this, photoId, lie); }
+  placeAsFound(photoId: string): void { return lineup.placeAsFound.call(this, photoId); }
   finalizePage(photoId: string): void { return editing.finalizePage.call(this, photoId); }
 
   turnPhotos(photoIds: readonly string[], turns: number): void { return editing.turnPhotos.call(this, photoIds, turns); }

@@ -15,6 +15,8 @@ import type { CaptureQuad } from '@owen/foundry-core/shared/types';
 import { CaptureMintService } from '../../core/capture-mint.service';
 import { ConfirmService } from '../../core/confirm.service';
 import { CaptureService, isComplete } from '../../core/capture.service';
+import { linesFrom } from '../../core/capture-lineup';
+import { foundLie } from '@owen/foundry-core/shared/lineup';
 import { NoticeService } from '../../core/notice.service';
 import type { Tab } from '../../core/documents.service';
 import {
@@ -184,6 +186,7 @@ export class CaptureViewComponent {
     if (id === null || recipe === null) return null;
     const photo = recipe.photos.find((one) => one.id === id);
     if (photo === undefined) return null;
+    const from = linesFrom(recipe, photo.id);
     const at = this.walk().indexOf(photo.id);
     // Where this photograph's pages fall in the finished book, asked of the
     // ONE function that decides what the book is. This used to walk the order
@@ -220,6 +223,9 @@ export class CaptureViewComponent {
        */
       complete: isComplete(photo),
       finalized: photo.complete === true,
+      ground: from === null || photo.lies === undefined || Math.abs(photo.width / photo.height - from.width / from.height) >= 0.01 ? null : { lie: photo.lies, from },
+      lost: from !== null && photo.lies === undefined,
+      foundSize: from === null ? null : foundLie(photo, from)?.size ?? null,
     };
   });
 
@@ -248,6 +254,7 @@ export class CaptureViewComponent {
         label: photo.name ?? `Photograph ${frames.length + 1}`,
         complete: isComplete(photo),
         finalized: photo.complete === true,
+        lost: photo.lies === undefined && linesFrom(recipe, id) !== null,
       });
     }
     return frames;
@@ -524,6 +531,7 @@ export class CaptureViewComponent {
 
   protected confirmReset(): Promise<void> { return tools.confirmReset.call(this); }
 
+  protected lineUp(): Promise<void> { return tools.lineUp.call(this); }
   protected confirmFollowAll(): Promise<void> { return tools.confirmFollowAll.call(this); }
 
   protected setTwoPages(photoId: string, on: boolean): void { return tools.setTwoPages.call(this, photoId, on); }

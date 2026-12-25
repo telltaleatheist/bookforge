@@ -302,3 +302,6 @@
       border: 1px solid var(--bg-base);
     }
   
+    .zoom { display: flex; flex-direction: column; gap: 4px; }
+    .zoom input { width: 100%; accent-color: var(--accent, #4c9aff); }
+    .dot.mark.lost { background: #b7791f; color: #fff; }

@@ -7,17 +7,19 @@ import {
   effect,
   input,
   output,
+  signal,
   viewChild,
 } from '@angular/core';
 
 import { isWholeFrameTurned, joinedQuad } from '@owen/foundry-core/shared/capture';
-import type { CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
+import type { CaptureLie, CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
 
 // The scope's three words, from the service that owns the state — the same
 // import the rail makes for `StampCost`, and for the same reason: a second
 // spelling of a three-arm union is a fourth arm waiting to be added to one of
 // them.
 import type { CaptureScope } from '../../core/capture.service';
+import type { Ground } from './capture-page-editor.ground';
 import { CapturePageEditorComponent } from './capture-page-editor.component';
 import { type Dimensions, type FractionQuad } from '@owen/foundry-core/browser/geometry';
 
@@ -40,6 +42,8 @@ export interface EditorFrame {
   readonly complete: boolean;
   /** Checked off with Finalize, rather than only set by hand. */
   readonly finalized: boolean;
+  /** The guides are fitted to each photograph, and no book was found in this one. */
+  readonly lost: boolean;
 }
 
 /**
@@ -323,6 +327,7 @@ export class CaptureEditorModalComponent {
    * carries the counted version under the button that spends them.
    */
   protected readonly scopeSays = computed<string>(() => {
+    if (this.lost()) return 'The guides leave this photo alone, so your changes here move it alone, Global or not.';
     if (this.finalized()) return 'This page is finalized, so your changes here move it alone, Global or not.';
     if (!this.global()) return 'Your changes move this page alone. The rest keep the lines they have.';
     if (this.scope() === 'odd') {
@@ -346,6 +351,7 @@ export class CaptureEditorModalComponent {
    * away.
    */
   protected readonly standsSays = computed<string>(() => {
+    if (this.lost() && !this.own()) return 'This page has no lines yet.';
     if (!this.own()) return 'This page is following the book.';
     if (this.finalized()) return 'This page is finalized.';
     return this.global()
@@ -445,7 +451,7 @@ export class CaptureEditorModalComponent {
       if (!this.splitting()) {
         return 'Two pages, six points: drag any of them anywhere. Drag inside the outline to move them all at once.';
       }
-      if (!this.global() || this.finalized()) {
+      if (!this.global() || this.finalized() || this.lost()) {
         return 'Slide the line. This page is its own, so the book is left where it is.';
       }
       /*
@@ -488,6 +494,24 @@ export class CaptureEditorModalComponent {
    * beside it, which is the indication the button was standing in for.
    */
 
+  /** Where the book lies in this photograph and under the guides. Null for a book whose photographs were never lined up. */
+  readonly ground = input<Ground | null>(null);
+  readonly lost = input<boolean>(false);
+  /** The size the photograph had when its book was found, which the slider calls 100%. */
+  readonly foundSize = input<number | null>(null);
+  protected readonly movesPhoto = signal(false);
+  protected readonly zoom = computed(() => {
+    const ground = this.ground();
+    return ground === null ? 100 : Math.round(1000 * (this.foundSize() ?? ground.from.size) / ground.lie.size) / 10;
+  });
+  protected setZoom(percent: number): void {
+    const ground = this.ground();
+    if (ground !== null && percent > 0) {
+      this.placeChange.emit({ ...ground.lie, size: (this.foundSize() ?? ground.from.size) * 100 / percent });
+    }
+  }
+  readonly placeChange = output<CaptureLie>();
+  readonly placeAsFound = output<void>();
   readonly quadsChange = output<readonly FractionQuad[]>();
   readonly splitChange = output<CaptureSplit>();
   /** One gesture on the picture ended, having moved something. See the editor. */

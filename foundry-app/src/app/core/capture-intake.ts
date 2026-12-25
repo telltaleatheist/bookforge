@@ -7,7 +7,7 @@ import { isPdfName } from '@owen/foundry-core/shared/capture';
 import { api } from './foundry';
 import { PdfPagesService } from './pdf-pages.service';
 import { reportOn } from './capture-outcomes';
-import { turned } from './capture-geometry';
+import { arrived, linedSays } from './capture-lineup';
 import type { CaptureService } from './capture.service';
 
 /**
@@ -259,11 +259,14 @@ export async function intakePaths(this: CaptureService, projectDir: string, path
   // push, which does not arrive until a photograph is decoded.
   this.run.set({ projectDir, done: 0, total: paths.length, file: '' });
   try {
+    const known = new Set((this.directory() === projectDir ? this.current()?.photos ?? [] : []).map((photo) => photo.id));
     const intaken = await api.capture.intake(projectDir, [...paths]);
     this.directory.set(projectDir);
     this.door.set(intaken.token);
     this.current.set(intaken.recipe);
-    this.notices.notice.set(reportOn(intaken, unreadable));
+    const lined = arrived(intaken.recipe, known);
+    if (lined !== intaken.recipe) this.change(() => lined);
+    this.notices.notice.set(reportOn(intaken, unreadable) + (lined === intaken.recipe ? '' : ` ${linedSays(lined)}`));
     return intaken;
   } catch (err) {
     this.complain(err);

@@ -4,9 +4,10 @@
 import { computed } from '@angular/core';
 import type { CaptureLines, CaptureRecipe } from '@owen/foundry-core/shared/types';
 import { arrangementOf, halvesOf, isWholeFrameTurned, joinedQuad, turnsOf } from '@owen/foundry-core/shared/capture';
+import { fitted } from '@owen/foundry-core/shared/lineup';
 import { api } from './foundry';
 import { StampCost, PrepareCounts } from './capture-outcomes';
-import { turned, isComplete, placed, dressed, paritiesOf, parityOf, linesFor, standings, cutWith } from './capture-geometry';
+import { isLost, turned, isComplete, placed, dressed, paritiesOf, parityOf, linesFor, standings, cutWith } from './capture-geometry';
 import type { CaptureService } from './capture.service';
 
 /*
@@ -266,7 +267,7 @@ export function applyPopulations(this: CaptureService) {
       if (crop === undefined) continue;
       if (cutting && lines?.cut === undefined) continue;
       if (isComplete(photo)) complete.push(photo.id);
-      else takes.push(photo.id);
+      else if (!isLost(photo, lines)) takes.push(photo.id);
     }
   }
   return { takes, complete };
@@ -285,7 +286,8 @@ export function applyPopulations(this: CaptureService) {
 export function standingFor(this: CaptureService, photoId: string): CaptureLines | undefined {
   const recipe = this.current();
   if (recipe === null) return undefined;
-  return linesFor(recipe.book, parityOf(recipe, photoId));
+  const lines = linesFor(recipe.book, parityOf(recipe, photoId)), photo = recipe.photos.find((one) => one.id === photoId);
+  return lines === undefined || photo === undefined ? lines : fitted(lines, photo);
 }
 
 /**

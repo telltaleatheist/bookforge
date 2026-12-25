@@ -3,6 +3,7 @@
  */
 import type { CaptureLines, CapturePage, CapturePhoto, CapturePoint, CaptureQuad, CaptureRecipe, CaptureSplit, CaptureStanding } from '@owen/foundry-core/shared/types';
 import { cutOf, gutterOf, halvesOf, onTheEdges, isWholeFrameTurned, joinedQuad, splitFromFraction, spreadOf, turnedLike, turnQuad, turnsOf, WHOLE_FRAME } from '@owen/foundry-core/shared/capture';
+import { carryQuad, carrySplit, fitted, fromOf } from '@owen/foundry-core/shared/lineup';
 import { namerFor, Skipped, Reach, Parity } from './capture-outcomes';
 
 /**
@@ -466,6 +467,12 @@ export function rejoined(photo: CapturePhoto): CapturePhoto {
  * shadow ten percent away just because there is a shadow there.
  */
 export const GUTTER_REACH = 0.08;
+/**
+ * The same, once the photographs are lined up: a fold far from the others is a misreading (the black border of a
+ * picture, a blank page) and not a fold. In a book of 57 spreads the true ones came within 1.6% of the guide, and the
+ * four misread ones stood 3.1% to 6.7% from it.
+ */
+export const LINED_UP_REACH = 0.024;
 
 /**
  * THE BOOK'S LINE, MOVED ONTO THIS PAGE'S OWN FOLD -- or handed straight back.
@@ -548,7 +555,7 @@ export function seated(photo: CapturePhoto, sheet: CaptureQuad, split: CaptureSp
 
   const across = gutter.axis === 'x' ? 0 : 1;
   const crosses = (cut.a.point[across] + cut.b.point[across]) / 2;
-  if (Math.abs(crosses - gutter.at) > GUTTER_REACH) return split;
+  if (Math.abs(crosses - gutter.at) > (photo.lies === undefined ? GUTTER_REACH : LINED_UP_REACH)) return split;
 
   if (split.free === true) {
     // Only across: how far each end stands off the page's edge is the person's, and the fold says nothing about it.
@@ -761,7 +768,9 @@ export function standingOf(photo: CapturePhoto): CaptureLines {
  * the seat they were on. A page struck for being a blurred retake is still a
  * blurred retake after somebody changes its crop.
  */
-export function wearing(photo: CapturePhoto, standing: CaptureLines, seat = true): CapturePhoto | null {
+export function wearing(photo: CapturePhoto, lines: CaptureLines, seat = true): CapturePhoto | null {
+  if (seat && isLost(photo, lines)) return null;
+  const standing = fitted(lines, photo);
   const crop = standing.crop;
   if (crop === undefined) return null;
   /*
@@ -845,4 +854,25 @@ export function joinedAtGutter(photo: CapturePhoto): CapturePhoto {
   const halves = halvesOf(joinedQuad(quads, photo.split), gutter);
   if (halves === null) return photo;
   return { ...photo, split: gutter, pages: photo.pages.map((page, seat) => ({ ...page, quad: halves[seat] ?? page.quad })) };
+}
+
+/** A photograph the book was not found in, under guides fitted to each photograph: they leave it alone until a person puts it under them. */
+export function isLost(photo: CapturePhoto, lines: CaptureLines | undefined): boolean {
+  return lines?.from !== undefined && photo.lies === undefined;
+}
+
+/**
+ * A photograph's own lines as the book keeps them: said over the lying the book already uses, so a global change made on
+ * any photograph moves the guides and never the ground they stand on. A photograph with no lying wore the guides as they
+ * stand, and hands them back the same way.
+ */
+export function ledFrom(photo: CapturePhoto, book: CaptureLines | undefined): CaptureLines {
+  const lines = standingOf(photo), mine = fromOf(photo), from = book?.from ?? mine;
+  if (from === null) return lines;
+  if (mine === null) return { ...lines, from };
+  return {
+    from,
+    ...(lines.crop === undefined ? {} : { crop: { quad: carryQuad(lines.crop.quad, mine, from), width: from.width, height: from.height } }),
+    ...(lines.cut === undefined ? {} : { cut: carrySplit(lines.cut, mine, from) }),
+  };
 }

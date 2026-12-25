@@ -40,6 +40,7 @@
             }
 
             @if (pass() === 'crop') {
+              <button class="ghost" type="button" title="Find the book in every photo, place the guides around it, and move each photo to sit under them" (click)="lineUp.emit()">Line up photos</button>
               @if (standing()) {
                 <p class="cost">{{ cropCost() }}</p>
                 <ng-container [ngTemplateOutlet]="populations" />

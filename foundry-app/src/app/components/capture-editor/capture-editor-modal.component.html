@@ -13,6 +13,9 @@
             [split]="split()"
             [projecting]="splitting()"
             [ghost]="ghost()"
+            [ground]="ground()"
+            [movesPhoto]="movesPhoto()"
+            (placeChange)="placeChange.emit($event)"
             (quadsChange)="quadsChange.emit($event)"
             (splitChange)="splitChange.emit($event)"
             (settled)="settled.emit()"
@@ -195,6 +198,32 @@
             It is not the source and it is not exempt — it holds the standing
             because it authored it, which is the same thing.
           -->
+          @if (!splitting() && lost()) {
+            <div class="does">
+              <div class="cap">Position</div>
+              <p class="says">The book was not found in this photo, so it was left whole. Crop it here, or put it under the guides.</p>
+              <button class="btn quiet" type="button" (click)="follow.emit()">Use the guides here</button>
+            </div>
+          }
+          @if (!splitting() && ground() !== null) {
+            <div class="does">
+              <div class="cap">Dragging moves</div>
+              <div class="sides" role="group" aria-label="What a drag moves">
+                <button type="button" class="side" [class.on]="!movesPhoto()" [attr.aria-pressed]="!movesPhoto()" (click)="movesPhoto.set(false)">Guides</button>
+                <button type="button" class="side" [class.on]="movesPhoto()" [attr.aria-pressed]="movesPhoto()" (click)="movesPhoto.set(true)">Photo</button>
+              </div>
+              @if (movesPhoto()) {
+                <label class="zoom">
+                  <span>Photo size {{ zoom() }}%</span>
+                  <input type="range" min="80" max="120" step="0.2" [value]="zoom()" (input)="setZoom(+$any($event.target).value)" />
+                </label>
+                <p class="says">Moves or sizes this photo only, under the guides.</p>
+                @if (foundSize() !== null) {
+                  <button class="btn quiet" type="button" (click)="placeAsFound.emit()">Put the photo back</button>
+                }
+              }
+            </div>
+          }
           <div class="scope">
             <div class="cap">Scope</div>
             <label class="tick">
@@ -334,6 +363,8 @@
               <img [src]="frame.thumb" [alt]="frame.label" loading="lazy" draggable="false" />
               @if (frame.complete) {
                 <span class="dot mark" [class.own]="!frame.finalized">{{ frame.finalized ? '✓' : '' }}</span>
+              } @else if (frame.lost) {
+                <span class="dot mark lost" title="The book was not found in this photo. Check it.">?</span>
               }
             </button>
           }

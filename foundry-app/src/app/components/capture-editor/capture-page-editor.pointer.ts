@@ -145,7 +145,13 @@ export function under(this: CapturePageEditorComponent, at: FractionPoint): Unde
 }
 
 export function grab(this: CapturePageEditorComponent, event: PointerEvent): void {
-  const at = this.stageOf(event);
+  const ground = this.ground();
+  if (this.movesPhoto() && ground !== null && !this.projecting()) {
+    this.shifting.set({ at: this.stageOf(event), lie: ground.lie });
+    this.frame().nativeElement.setPointerCapture(event.pointerId);
+    return;
+  }
+  const at = this.onPhoto(this.stageOf(event));
   const found = this.under(at);
   if (found === null) return;
   if (found.what === 'corner') {
@@ -173,12 +179,23 @@ export function grab(this: CapturePageEditorComponent, event: PointerEvent): voi
 }
 
 export function drag(this: CapturePageEditorComponent, event: PointerEvent): void {
-  const holding = this.held(), gutter = this.holdingSplit(), all = this.carried();
-  if (holding === null && gutter === null && all === null) {
-    this.over.set(this.under(this.stageOf(event))?.what ?? null);
+  const shifting = this.shifting(), ground = this.ground();
+  if (shifting !== null && ground !== null) {
+    const now = this.stageOf(event), scale = ground.from.size / shifting.lie.size;
+    this.placeChange.emit({
+      ...shifting.lie,
+      x: shifting.lie.x - (now[0] - shifting.at[0]) / scale,
+      y: shifting.lie.y - (now[1] - shifting.at[1]) / scale,
+    });
     return;
   }
-  const at = this.photoOf(this.stageOf(event));
+  if (this.movesPhoto() && ground !== null && !this.projecting()) return;
+  const holding = this.held(), gutter = this.holdingSplit(), all = this.carried();
+  if (holding === null && gutter === null && all === null) {
+    this.over.set(this.under(this.onPhoto(this.stageOf(event)))?.what ?? null);
+    return;
+  }
+  const at = this.photoOf(this.onPhoto(this.stageOf(event)));
   if (all !== null) {
     // Held at the photograph's edge as a set: a point that stopped by itself would change the shape.
     const by = within(all.quads.flat() as readonly CapturePoint[], [at[0] - all.at[0], at[1] - all.at[1]]);
@@ -246,6 +263,11 @@ function inside(quad: CaptureQuad, at: FractionPoint): boolean {
 }
 
 export function release(this: CapturePageEditorComponent, event: PointerEvent): void {
+  if (this.shifting() !== null) {
+    this.shifting.set(null);
+    if (this.frame().nativeElement.hasPointerCapture(event.pointerId)) this.frame().nativeElement.releasePointerCapture(event.pointerId);
+    return;
+  }
   if (this.held() === null && this.holdingSplit() === null && this.carried() === null) return;
   this.held.set(null);
   this.holdingSplit.set(null);
@@ -260,7 +282,7 @@ export function release(this: CapturePageEditorComponent, event: PointerEvent): 
   // but nothing will say so until the pointer moves again, and a cursor that
   // reverted to the default on release would read as the handle vanishing
   // under a hand that had not moved.
-  this.over.set(this.under(this.stageOf(event))?.what ?? null);
+  this.over.set(this.under(this.onPhoto(this.stageOf(event)))?.what ?? null);
   // Asked of the FRAME, which is what took the capture. Asking the picture
   // would be asking an element that never holds one, so the release below
   // would never run and the next press would arrive already captured.

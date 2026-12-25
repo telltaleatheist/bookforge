@@ -187,6 +187,7 @@ export class CaptureRailComponent {
    * BUTTONS say Finalize, which is what a person is doing. Said here rather than
    * quietly left, so the next reader knows the two words are one act.
    */
+  readonly lineUp = output<void>();
   readonly applyCrops = output<void>();
   /** The same act, for the cut. */
   readonly applyCuts = output<void>();

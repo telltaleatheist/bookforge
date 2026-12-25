@@ -26,10 +26,11 @@ import {
 import {
   cutOf, joinedQuad, outputSizeFor, turnsOf, WHOLE_FRAME,
 } from '@owen/foundry-core/shared/capture';
-import type { CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
+import type { CaptureLie, CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
 
 import { Rectifier } from '@owen/foundry-core/browser/rectify';
 import { clamp, Under } from './capture-page-editor.map';
+import { type Ground, unview, viewOf } from './capture-page-editor.ground';
 import * as pointer from './capture-page-editor.pointer';
 import * as paint from './capture-page-editor.paint';
 import * as frames from './capture-page-editor.frames';
@@ -174,6 +175,13 @@ export class CapturePageEditorComponent {
    * makes `cut()` below one question rather than two.
    */
 
+  /** Where the book lies in this photograph and under the guides, so the guides can be drawn standing still. */
+  readonly ground = input<Ground | null>(null);
+  /** A drag moves the photograph under the guides, instead of the guides. */
+  readonly movesPhoto = input<boolean>(false);
+  readonly placeChange = output<CaptureLie>();
+  readonly shifting = signal<{ at: FractionPoint; lie: CaptureLie } | null>(null);
+  readonly view = computed(() => (this.projecting() ? null : viewOf(this.ground())));
   readonly quadsChange = output<readonly FractionQuad[]>();
   readonly splitChange = output<CaptureSplit>();
 
@@ -289,6 +297,7 @@ export class CapturePageEditorComponent {
    */
   protected readonly turned = computed(() => {
     const { width, height } = this.dimensions();
+    const view = this.view();
     const turns = turnsOf(this.quads()[0] ?? WHOLE_FRAME);
     const sideways = turns % 2 === 1;
     const shot = sideways ? height / width : width / height;
@@ -317,7 +326,8 @@ export class CapturePageEditorComponent {
       slotHeight: heightBinds ? '100%' : 'auto',
       spunWidth: sideways ? (100 / shot) + '%' : '100%',
       spunHeight: sideways ? (100 * shot) + '%' : '100%',
-      spin: 'translate(-50%, -50%) rotate(' + (turns * 90) + 'deg)',
+      spin: 'translate(-50%, -50%) rotate(' + (turns * 90) + 'deg)'
+        + (view === null ? '' : ` translate(${view.x * 100}%, ${view.y * 100}%) scale(${view.scale})`),
     };
   });
 
@@ -418,6 +428,8 @@ export class CapturePageEditorComponent {
   protected release(event: PointerEvent): void { return pointer.release.call(this, event); }
 
   stageOf(event: PointerEvent): FractionPoint { return pointer.stageOf.call(this, event); }
+  /** The same point with the photograph drawn where it was taken, for a grab that must find what is on it. */
+  onPhoto(at: FractionPoint): FractionPoint { return unview(at, this.view()); }
 
   photoOf(at: FractionPoint): FractionPoint { return pointer.photoOf.call(this, at); }
 
