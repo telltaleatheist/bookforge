@@ -2,9 +2,9 @@
  * capture-editing — one page's edits on the light table: quads, turns, crops and the cut.
  */
 import type { CapturePrepared, CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
-import { halvesOf, joinedQuad, splitFromFraction, turnQuad, turnsOf, WHOLE_FRAME } from '@owen/foundry-core/shared/capture';
+import { halvesOf, joinedQuad, onTheEdges, splitFromFraction, turnQuad, turnsOf, WHOLE_FRAME } from '@owen/foundry-core/shared/capture';
 import { announce, namerFor, orderFor } from './capture-outcomes';
-import { turned, placed, following, rejoined, GUTTER_REACH, seated, cutWith, wearing } from './capture-geometry';
+import { turned, placed, following, rejoined, GUTTER_REACH, joinedAtGutter, seated, cutWith, wearing } from './capture-geometry';
 import type { CaptureService } from './capture.service';
 
 /*
@@ -115,14 +115,14 @@ export function setQuads(this: CaptureService, photoId: string, quads: readonly 
     photos: recipe.photos.map((photo) =>
       photo.id !== photoId
         ? photo
-        : placed({
+        : placed(joinedAtGutter({
             ...photo,
             pages: photo.pages.map((page, index) => ({
               ...page,
               quad: quads[index] ?? page.quad,
               byHand: mine,
             })),
-          }),
+          })),
     ),
   }));
 }
@@ -197,10 +197,12 @@ export function clearCrop(this: CaptureService, photoId: string): void {
           pages: photo.pages.map((page) => ({ ...page, quad: WHOLE_FRAME, byHand: true })),
         });
       }
-      const halves = halvesOf(WHOLE_FRAME, photo.split);
+      const split = onTheEdges(WHOLE_FRAME, photo.split);
+      const halves = halvesOf(WHOLE_FRAME, split);
       if (halves === null) return photo;
       return placed({
         ...photo,
+        split,
         pages: photo.pages.map((page, seat) => ({
           ...page,
           quad: halves[seat] ?? page.quad,
@@ -329,4 +331,18 @@ export function setSplit(this: CaptureService, photoId: string, split: CaptureSp
     // A split changes which pages exist, so the order grows with it.
     return { ...recipe, photos, order: orderFor(photos, recipe.order) };
   });
+}
+
+/**
+ * THIS PAGE IS CHECKED: nothing set globally moves it from here on.
+ *
+ * Owen, 2026-12-24: "i might change things globally for a single image to be correct, but the next one wont fit that
+ * global change. so maybe i should have a 'finalize page' button, so global changes wont affect it anymore. i go to it
+ * and change it manually if i want to." The way back is `matchTheOthers` for one page and `followAllAgain` for all.
+ */
+export function finalizePage(this: CaptureService, photoId: string): void {
+  this.change((recipe) => ({
+    ...recipe,
+    photos: recipe.photos.map((photo) => (photo.id === photoId ? { ...joinedAtGutter(photo), complete: true } : photo)),
+  }));
 }

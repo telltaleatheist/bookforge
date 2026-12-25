@@ -219,6 +219,7 @@ export class CaptureViewComponent {
        * Apply did another.
        */
       complete: isComplete(photo),
+      finalized: photo.complete === true,
     };
   });
 
@@ -246,6 +247,7 @@ export class CaptureViewComponent {
         // The same fallback the skip sentences use: a position, never a sha.
         label: photo.name ?? `Photograph ${frames.length + 1}`,
         complete: isComplete(photo),
+        finalized: photo.complete === true,
       });
     }
     return frames;
@@ -492,7 +494,7 @@ export class CaptureViewComponent {
    * make somebody redo work they had already done without noticing they had
    * gone round.
    */
-  protected step(by: number): void {
+  step(by: number): void {
     const order = this.walk();
     const at = this.walkIndex();
     if (at < 0) return;
@@ -507,6 +509,10 @@ export class CaptureViewComponent {
   protected openPage(pageId: string): void { return tools.openPage.call(this, pageId); }
 
   protected setQuads(photoId: string, quads: readonly FractionQuad[]): void { return tools.setQuads.call(this, photoId, quads); }
+
+  leads(photoId: string): boolean { return tools.leads.call(this, photoId); }
+
+  protected finalizeHere(photoId: string): void { return tools.finalizeHere.call(this, photoId); }
 
   protected settle(photoId: string): void { return tools.settle.call(this, photoId); }
 

@@ -2,7 +2,7 @@
  * capture-geometry — a page's crop and cut, worked out: turning, seating and following quads, and which pages share a recipe.
  */
 import type { CaptureLines, CapturePage, CapturePhoto, CapturePoint, CaptureQuad, CaptureRecipe, CaptureSplit, CaptureStanding } from '@owen/foundry-core/shared/types';
-import { cutOf, halvesOf, isWholeFrameTurned, joinedQuad, splitFromFraction, turnedLike, turnQuad, turnsOf, WHOLE_FRAME } from '@owen/foundry-core/shared/capture';
+import { cutOf, gutterOf, halvesOf, onTheEdges, isWholeFrameTurned, joinedQuad, splitFromFraction, spreadOf, turnedLike, turnQuad, turnsOf, WHOLE_FRAME } from '@owen/foundry-core/shared/capture';
 import { namerFor, Skipped, Reach, Parity } from './capture-outcomes';
 
 /**
@@ -166,7 +166,8 @@ export function isComplete(photo: CapturePhoto): boolean {
  * Apply saying nothing about itself at all.
  */
 export function placed(photo: CapturePhoto): CapturePhoto {
-  if (photo.complete === undefined) return photo;
+  // A page somebody finalized stays finalized while they go on correcting it.
+  if (photo.complete !== false) return photo;
   const next = { ...photo };
   delete next.complete;
   return next;
@@ -396,13 +397,15 @@ export function following(photo: CapturePhoto): CapturePhoto {
 export function uncropped(photo: CapturePhoto): CapturePhoto {
   const sheet = joinedQuad(photo.pages.map((page) => page.quad), photo.split);
   const whole = turnQuad(WHOLE_FRAME, turnsOf(sheet));
-  const halves = photo.split === null ? null : halvesOf(whole, photo.split);
+  const split = photo.split === null ? null : onTheEdges(whole, photo.split);
+  const halves = split === null ? null : halvesOf(whole, split);
   if (photo.split !== null && halves === null) return following(photo);
   const quads: readonly CaptureQuad[] = halves ?? [whole];
   const next = { ...photo };
   delete next.complete;
   return {
     ...next,
+    split,
     pages: quads.map((quad, seat) => ({
       id: `${photo.id}:${seat}`,
       quad,
@@ -547,6 +550,17 @@ export function seated(photo: CapturePhoto, sheet: CaptureQuad, split: CaptureSp
   const crosses = (cut.a.point[across] + cut.b.point[across]) / 2;
   if (Math.abs(crosses - gutter.at) > GUTTER_REACH) return split;
 
+  if (split.free === true) {
+    // Only across: how far each end stands off the page's edge is the person's, and the fold says nothing about it.
+    const down = 1 - across;
+    const onFold = (point: CapturePoint, other: CapturePoint): CapturePoint => {
+      const at = gutter.ends === undefined ? gutter.at : point[down] <= other[down] ? gutter.ends[0] : gutter.ends[1];
+      return across === 0 ? [at, point[1]] : [point[0], at];
+    };
+    const moved: CaptureSplit = { a: onFold(split.a, split.b), b: onFold(split.b, split.a), free: true };
+    return spreadOf(sheet, moved) === null ? split : moved;
+  }
+
   // The pair of edges the cut will run between: corner 0→1 and 3→2 of whichever
   // labelling of the sheet has them crossing the fold's axis.
   const walked = Math.abs(sheet[1][across] - sheet[0][across])
@@ -618,7 +632,7 @@ export function seated(photo: CapturePhoto, sheet: CaptureQuad, split: CaptureSp
  *
  * A segment resolving against this sheet to NEIGHBOURING edges cuts a corner
  * off — a triangle and a pentagon — and the mint rectifies four corners or
- * nothing. `seatSplit` cannot produce one from a pointer, so this is
+ * nothing. a pointer cannot produce one, so this is
  * unreachable from the editor and reachable from a hand-edited recipe; leaving
  * the photograph untouched is the only answer that cannot destroy a page. That
  * refusal-by-construction is why the seating lives in shared/ rather than in
@@ -817,4 +831,18 @@ export function wearing(photo: CapturePhoto, standing: CaptureLines, seat = true
       byHand: false,
     })),
   };
+}
+
+/**
+ * A spread whose two pages meet at the gutter: the stored line and both pages' inner corners are the same two points.
+ *
+ * Every act that places a corner ends here. They used to be three copies of one fact, and moving any of them left the
+ * others behind.
+ */
+export function joinedAtGutter(photo: CapturePhoto): CapturePhoto {
+  const quads = photo.pages.map((page) => page.quad), gutter = gutterOf(quads, photo.split);
+  if (gutter === null) return photo;
+  const halves = halvesOf(joinedQuad(quads, photo.split), gutter);
+  if (halves === null) return photo;
+  return { ...photo, split: gutter, pages: photo.pages.map((page, seat) => ({ ...page, quad: halves[seat] ?? page.quad })) };
 }

@@ -102,7 +102,7 @@ export function openPage(this: CaptureViewComponent, pageId: string): void {
  * `settle` below: this runs per pointermove.
  */
 export function setQuads(this: CaptureViewComponent, photoId: string, quads: readonly FractionQuad[]): void {
-  this.captures.setQuads(photoId, quads as readonly CaptureQuad[], !this.global());
+  this.captures.setQuads(photoId, quads as readonly CaptureQuad[], !this.leads(photoId));
 }
 
 /**
@@ -124,7 +124,7 @@ export function setQuads(this: CaptureViewComponent, photoId: string, quads: rea
  * not be speaking for them.
  */
 export function settle(this: CaptureViewComponent, photoId: string): void {
-  if (this.global()) this.lead(photoId);
+  if (this.leads(photoId)) this.lead(photoId);
 }
 
 /**
@@ -147,15 +147,29 @@ export function lead(this: CaptureViewComponent, photoId: string): void {
   this.captures.leadTheBook(photoId, this.captures.pass() === 'split' ? 'cut' : 'crop');
 }
 
+/**
+ * WHETHER A CHANGE ON THIS PAGE IS THE BOOK'S. Global has to be ticked, and the page must not be finalized: a finalized
+ * page that is corrected later is corrected by itself, and going back to it can never move the pages around it.
+ */
+export function leads(this: CaptureViewComponent, photoId: string): boolean {
+  return this.global() && this.captures.recipe()?.photos.find((photo) => photo.id === photoId)?.complete !== true;
+}
+
+/** Check this page off and go on to the next one. */
+export function finalizeHere(this: CaptureViewComponent, photoId: string): void {
+  this.captures.finalizePage(photoId);
+  this.step(1);
+}
+
 /** Turn this photograph, or the whole book with it. The tick decides. */
 export function turnThis(this: CaptureViewComponent, photoId: string, turns: number): void {
-  if (this.global()) this.captures.turnWithTheBook(photoId, turns);
+  if (this.leads(photoId)) this.captures.turnWithTheBook(photoId, turns);
   else this.captures.turnPhotos([photoId], turns);
 }
 
 /** Take the crop off this photograph, and off the followers if it leads. */
 export function clearCropHere(this: CaptureViewComponent, photoId: string): void {
-  const leading = this.global();
+  const leading = this.leads(photoId);
   this.captures.clearCrop(photoId);
   if (leading) this.lead(photoId);
 }
@@ -252,10 +266,10 @@ export async function confirmFollowAll(this: CaptureViewComponent): Promise<void
   const who = many ? `${mine} photographs` : 'One photograph';
   const their = many ? 'their' : 'its';
   const agreed = await this.confirm.ask({
-    message: 'Give every page you set yourself back to the book?',
+    message: 'Reset all pages to global?',
     detail: splitting
       ? [
-          `${who} you set yourself will take the book's cut again — the line ${their} side of `
+          `${who} you finalized or set by hand will take the book's cut again — the line ${their} side of `
           + 'the book is set to.',
           'The cuts you placed go, and the marks go with them: every global from here reaches '
           + 'those pages. Crops stay, because this pass does not move a corner.',
@@ -265,7 +279,7 @@ export async function confirmFollowAll(this: CaptureViewComponent): Promise<void
           + 'shape, keeps the lines it has and gives up its mark all the same.',
         ]
       : [
-          `${who} you set yourself will take the book's lines again — the crop and cut ${their} `
+          `${who} you finalized or set by hand will take the book's lines again — the crop and cut ${their} `
           + 'side of the book is set to.',
           'The lines you placed on them go, and the marks go with them: every global from here '
           + 'reaches those pages.',
@@ -274,7 +288,7 @@ export async function confirmFollowAll(this: CaptureViewComponent): Promise<void
           'A page whose side of the book has nothing to give it, or whose frame is a different '
           + 'shape, keeps the lines it has and gives up its mark all the same.',
         ],
-    confirm: 'Give them all back',
+    confirm: 'Reset them to global',
   });
   if (agreed) this.captures.followAllAgain();
 }
@@ -295,7 +309,7 @@ export function setTwoPages(this: CaptureViewComponent, photoId: string, on: boo
    * the propagation — and worse, would leave the box unticking itself under a
    * hand that had only said "this one is a spread too".
    */
-  const leading = this.global();
+  const leading = this.leads(photoId);
   if (on) this.captures.cutHere(photoId);
   else this.captures.clearSplit(photoId);
   if (leading) this.lead(photoId);

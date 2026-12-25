@@ -2,8 +2,9 @@
  * capture-page-editor.pointer — what is under the pointer, and grabbing, dragging and releasing it.
  */
 import { computed } from '@angular/core';
-import { type FractionPoint, cornerNear, distanceToEdge, toPixels, withCorner } from '@owen/foundry-core/browser/geometry';
-import { cutOf, seatSplit, slideSplit } from '@owen/foundry-core/shared/capture';
+import { type FractionPoint, type FractionQuad, cornerNear, distanceToEdge, toPixels, withCorner } from '@owen/foundry-core/browser/geometry';
+import { cutOf, gutterOf, isOuterCorner, joinedQuad, spreadOf } from '@owen/foundry-core/shared/capture';
+import type { CapturePoint, CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
 import { UNIT, clamp, Under } from './capture-page-editor.map';
 import type { CapturePageEditorComponent } from './capture-page-editor.component';
 
@@ -22,7 +23,7 @@ import type { CapturePageEditorComponent } from './capture-page-editor.component
  *
  * ── Which is how the gutter came to be invisible ─────────────────────────
  *
- * `slideSplit` has been wired since Wave 21: the whole cut slides from a grab
+ * The whole cut slides from a grab
  * ANYWHERE along its length, not merely at the two ends. Nothing said so.
  * There is no cursor rule anywhere in this component, no hover state, and only
  * the two end dots are styled as handles — so the line reads as decoration and
@@ -64,7 +65,7 @@ export function under(this: CapturePageEditorComponent, at: FractionPoint): Unde
    * on the line and the reverse is not.
    *
    * `from` still carries the PHOTOGRAPH-space seats, because that is what
-   * `slideSplit` measures against and what the recipe stores. The pass changes
+   * the pages are cut from and what the recipe stores. The pass changes
    * where the hand is, never what a cut is.
    */
   if (this.projecting()) {
@@ -117,10 +118,11 @@ export function under(this: CapturePageEditorComponent, at: FractionPoint): Unde
   const quads = this.quads();
   for (let index = 0; index < quads.length; index += 1) {
     const corner = cornerNear(toPixels(quads[index]!, UNIT), [at[0], at[1]], radius);
-    if (corner !== null) return { what: 'corner', quad: index, corner };
+    if (corner !== null && isOuterCorner(quads as readonly CaptureQuad[], this.split(), index, corner)) {
+      return { what: 'corner', quad: index, corner };
+    }
   }
 
-  if (line === null) return null;
 
   /*
    * SLIDING THE WHOLE CUT, which is the common gesture and would otherwise
@@ -133,9 +135,12 @@ export function under(this: CapturePageEditorComponent, at: FractionPoint): Unde
    * only while the quad was upright -- and every photograph of the 1876
    * volume is turned a quarter before anything else happens to it.
    */
-  if (distanceToEdge(at, line.a.point, line.b.point) <= radius) {
+  if (line !== null && distanceToEdge(at, line.a.point, line.b.point) <= radius) {
     return { what: 'line', from: { a: line.a.point, b: line.b.point } };
   }
+  // A picture with no crop has nowhere to move to.
+  const room = roomFor(quads.flat() as readonly CapturePoint[]);
+  if (room.left + room.right + room.up + room.down > 0 && quads.some((quad) => inside(quad as CaptureQuad, at))) return { what: 'all' };
   return null;
 }
 
@@ -147,6 +152,8 @@ export function grab(this: CapturePageEditorComponent, event: PointerEvent): voi
     this.held.set({ quad: found.quad, corner: found.corner });
   } else if (found.what === 'end') {
     this.holdingSplit.set(found.which);
+  } else if (found.what === 'all') {
+    this.carried.set({ at: this.photoOf(at), quads: this.quads() });
   } else {
     this.holdingSplit.set('line');
     /*
@@ -166,94 +173,84 @@ export function grab(this: CapturePageEditorComponent, event: PointerEvent): voi
 }
 
 export function drag(this: CapturePageEditorComponent, event: PointerEvent): void {
-  const holding = this.held();
-  const gutter = this.holdingSplit();
-  if (holding === null && gutter === null) {
-    /*
-     * NOTHING IS HELD, SO THE ONLY THING TO DO IS SAY WHAT COULD BE.
-     *
-     * On the same handler as the drag rather than a second `pointermove`
-     * listener: two listeners on one element for one pointer is two things
-     * that can disagree about where it is, and this component has already paid
-     * for that shape once in the two halves of the split gesture.
-     */
+  const holding = this.held(), gutter = this.holdingSplit(), all = this.carried();
+  if (holding === null && gutter === null && all === null) {
     this.over.set(this.under(this.stageOf(event))?.what ?? null);
     return;
   }
-  /*
-   * THE GESTURE'S ARITHMETIC IS ALWAYS THE PHOTOGRAPH'S, whichever stage the
-   * hand is on. `seatSplit` and `slideSplit` cut the SHEET, and the sheet is
-   * four fractions of a photograph -- so the split pass crosses back here,
-   * once, and every line below it is the code the crop pass has always run.
-   */
   const at = this.photoOf(this.stageOf(event));
-
-  if (gutter !== null) {
-    const split = this.split();
-    if (split === null) return;
-    const sheet = this.sheet();
-    // One destination since the proposal retired: every gutter on this
-    // picture is a cut the recipe already holds, so moving one is a save.
-    const moved = this.splitChange;
-
-    if (gutter === 'line') {
-      /*
-       * THE WHOLE CUT MOVES AS ONE ACT, THROUGH ONE FUNCTION.
-       *
-       * This used to carry each end by the offset and hand each to
-       * `seatSplit` in turn. Both calls were individually correct and the
-       * composition was not: each clamps the end it moves against THE
-       * PARTNER AS IT STANDS, and in the second call the partner is the end
-       * the first already moved -- so each believed a partner that was no
-       * longer where its floor had been computed for, and the pair walked
-       * past a limit neither call thought it was crossing.
-       *
-       * Measured through the shipped chord: the smaller half reached 0.28%
-       * of the sheet on a skewed quad, a seventh of the floor, and past a
-       * point both ends landed on corners of one edge and halvesOf refused
-       * the segment outright. So the gesture could produce a state the
-       * validator rejects -- the draws-fine-refuses-to-save class, which is
-       * exactly what putting the seating in shared/ was supposed to make
-       * impossible.
-       *
-       * `slideSplit` fixes the edges before anything moves and applies the
-       * floor and the edge-riding rule as ONE predicate to the pair, so the
-       * slide stops where the first of them binds. The lesson is the one
-       * this feature keeps paying for: an invariant enforced once is a rule,
-       * and an invariant enforced twice is two rules that agree until they
-       * do not.
-       */
-      const from = this.slidFrom;
-      if (from === null) return;
-      this.moved = true;
-      moved.emit(
-        slideSplit(sheet, from.split, [at[0] - from.at[0], at[1] - from.at[1]]),
-      );
-      return;
-    }
-
+  if (all !== null) {
+    // Held at the photograph's edge as a set: a point that stopped by itself would change the shape.
+    const by = within(all.quads.flat() as readonly CapturePoint[], [at[0] - all.at[0], at[1] - all.at[1]]);
     this.moved = true;
-    moved.emit(seatSplit(sheet, split, gutter, [at[0], at[1]]));
+    this.quadsChange.emit(all.quads.map((quad) => quad.map((point) => plus(point as CapturePoint, by)) as unknown as FractionQuad));
     return;
   }
-
-  // Clamped HERE and nowhere else, because this is the only place a corner is
-  // invented: `rotate` permutes the tuple and `halvesOf` cuts between corners
-  // that are already inside, so neither can carry a quad back out of range.
-  const inside: FractionPoint = [clamp(at[0]), clamp(at[1])];
-  const quads = this.quads();
-  const moved = quads.map((quad, index) =>
-    index === holding!.quad ? withCorner(quad, holding!.corner, inside) : quad,
-  );
+  const quads = this.quads() as readonly CaptureQuad[], sheet = joinedQuad(quads, this.split());
+  const held = gutterOf(quads, this.split());
+  const was = held === null ? undefined : cutOf(sheet, held)?.a.edge;
+  const to: CapturePoint = [clamp(at[0]), clamp(at[1])];
+  /*
+   * SIX POINTS, AND EACH GOES WHERE IT IS PUT. An end of the gutter used to be held to the straight line between the
+   * outer corners, and the pages kept corners of their own beside it, so the three came apart. A place that would leave
+   * a page folded or empty is the only one refused, and the handle waits there for the pointer to come back.
+   */
+  if (gutter !== null) {
+    if (held === null) return;
+    let next: CaptureSplit = held;
+    if (gutter === 'line') {
+      const from = this.slidFrom;
+      if (from === null) return;
+      const by = within([from.split.a, from.split.b], [at[0] - from.at[0], at[1] - from.at[1]]);
+      next = { a: plus(from.split.a, by), b: plus(from.split.b, by), free: true };
+    } else next = { ...held, [gutter]: to };
+    if (spreadOf(sheet, next, was) === null) return;
+    this.moved = true;
+    this.splitChange.emit(next);
+    return;
+  }
+  const { quad: page, corner } = holding!;
+  if (held === null) {
+    this.moved = true;
+    this.quadsChange.emit(this.quads().map((quad, index) => (index === page ? withCorner(quad, corner, to) : quad)));
+    return;
+  }
+  // A corner has the same place in the sheet as in its page, so the sheet takes it and both pages are made again.
+  const pages = spreadOf(withCorner(sheet as unknown as FractionQuad, corner, to) as unknown as CaptureQuad, held, was);
+  if (pages === null) return;
   this.moved = true;
-  this.quadsChange.emit(moved);
+  this.quadsChange.emit(pages as unknown as readonly FractionQuad[]);
+}
+
+const plus = (point: CapturePoint, by: CapturePoint): CapturePoint => [clamp(point[0] + by[0]), clamp(point[1] + by[1])];
+
+/** How far these points can go each way before one of them leaves the photograph. */
+function roomFor(points: readonly CapturePoint[]): { left: number; right: number; up: number; down: number } {
+  const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
+  return { left: Math.min(...xs), right: 1 - Math.max(...xs), up: Math.min(...ys), down: 1 - Math.max(...ys) };
+}
+
+function within(points: readonly CapturePoint[], by: CapturePoint): CapturePoint {
+  const room = roomFor(points);
+  return [Math.min(room.right, Math.max(-room.left, by[0])), Math.min(room.down, Math.max(-room.up, by[1]))];
+}
+
+/** Whether a point is inside a page's outline. */
+function inside(quad: CaptureQuad, at: FractionPoint): boolean {
+  let within = false;
+  for (let i = 0, j = 3; i < 4; j = i, i += 1) {
+    const p = quad[i as 0 | 1 | 2 | 3], q = quad[j as 0 | 1 | 2 | 3];
+    if ((p[1] > at[1]) !== (q[1] > at[1]) && at[0] < (q[0] - p[0]) * (at[1] - p[1]) / (q[1] - p[1]) + p[0]) within = !within;
+  }
+  return within;
 }
 
 export function release(this: CapturePageEditorComponent, event: PointerEvent): void {
-  if (this.held() === null && this.holdingSplit() === null) return;
+  if (this.held() === null && this.holdingSplit() === null && this.carried() === null) return;
   this.held.set(null);
   this.holdingSplit.set(null);
   this.slidFrom = null;
+  this.carried.set(null);
   // Read and cleared together, so a release can only ever announce the drag
   // it ended -- see `settled`.
   const travelled = this.moved;

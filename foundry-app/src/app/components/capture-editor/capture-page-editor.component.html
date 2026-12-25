@@ -37,7 +37,8 @@
           class="frame"
           #frame
           [class.can-grab]="over() !== null"
-          [class.grabbing]="held() !== null || holdingSplit() !== null"
+          [class.can-move]="over() === 'all'"
+          [class.grabbing]="held() !== null || holdingSplit() !== null || carried() !== null"
           [class.on-cut]="onTheCut()"
           (pointerdown)="grab($event)"
           (pointermove)="drag($event)"

@@ -3,7 +3,7 @@
  */
 import { effect, signal } from '@angular/core';
 import { type Dimensions, type FractionQuad, toPixels } from '@owen/foundry-core/browser/geometry';
-import { joinedQuad, slideSplit } from '@owen/foundry-core/shared/capture';
+import { joinedQuad } from '@owen/foundry-core/shared/capture';
 import type { CaptureQuad } from '@owen/foundry-core/shared/types';
 import { Rectifier } from '@owen/foundry-core/browser/rectify';
 import { STAGE_PIXELS } from './capture-page-editor.map';
@@ -68,8 +68,8 @@ export function project(this: CapturePageEditorComponent, projecting: boolean, s
   /*
    * ROUNDED, and the rounding is the point rather than a tidy: a slid gutter
    * rebuilds the halves and `joinedQuad` puts them back together, which
-   * returns the sheet it started from to within the float noise `slideSplit`
-   * measures at 5.6e-17. Compared exactly, that noise would defeat the guard
+   * returns the sheet it started from to within the float noise,
+   * measured at 5.6e-17. Compared exactly, that noise would defeat the guard
    * on some frames and not others -- the worst kind of cost, because it would
    * be invisible until somebody profiled a drag. Nine places is three
    * thousandths of a pixel on a twelve-megapixel frame, which is far below

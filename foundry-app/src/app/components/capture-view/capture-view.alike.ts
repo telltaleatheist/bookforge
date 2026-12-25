@@ -18,7 +18,7 @@ import type { CaptureQuad } from '@owen/foundry-core/shared/types';
  *
  * The tolerance is a hundred-thousandth of the frame -- three orders of
  * magnitude under the pixel it would take to see, and eleven orders above the
- * float noise `slideSplit` measured at 5.6e-17.
+ * float noise, measured at 5.6e-17.
  */
 export function alike(a: CaptureQuad, b: CaptureQuad): boolean {
   return a.every((point, index) => {

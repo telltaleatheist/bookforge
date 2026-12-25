@@ -92,6 +92,23 @@
             <div class="cap">This photograph</div>
 
             <!--
+              THE CHECK-OFF, FIRST BECAUSE IT IS PRESSED ON EVERY PAGE. Owen, 2026-12-24: "i should be able to
+              verify/check off/complete individual images as i go ... so global changes wont affect it anymore."
+            -->
+            @if (finalized()) {
+              <p class="done"><span class="dot">✓</span> Finalized</p>
+              <p class="says">Global changes leave this page alone. What you move here moves only this page.</p>
+              <button class="btn quiet" type="button" title="Give this page the global lines and let global changes move it again" (click)="follow.emit()">
+                Back to global
+              </button>
+            } @else {
+              <button class="btn finalize" type="button" title="Check this page off, so global changes leave it alone (F)" (click)="finalize.emit()">
+                {{ hasNext() ? 'Finalize page, go to next' : 'Finalize page' }}
+              </button>
+            }
+            <p class="says">{{ finalizedSays() }}</p>
+
+            <!--
               THE TURN IS THE CROP PASS'S, ruled in the contract: orienting the
               shot is part of deciding its rectangle. By the split pass the
               rectangle is settled and the page on the stage is already the way
@@ -279,7 +296,7 @@
                 type="button"
                 [title]="followAllTitle()"
                 (click)="followAll.emit()"
-              >Give every page back to the book</button>
+              >Reset all pages to global</button>
               <p class="says">{{ followAllMeans() }}</p>
             }
           </div>
@@ -316,7 +333,7 @@
             >
               <img [src]="frame.thumb" [alt]="frame.label" loading="lazy" draggable="false" />
               @if (frame.complete) {
-                <span class="dot mark">✓</span>
+                <span class="dot mark" [class.own]="!frame.finalized">{{ frame.finalized ? '✓' : '' }}</span>
               }
             </button>
           }

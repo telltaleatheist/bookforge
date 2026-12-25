@@ -140,7 +140,7 @@ export function applyCrops(this: CaptureService): ApplyOutcome {
   const held = this.current();
   if (held === null || !this.anyCrop()) {
     this.notices.notice.set(
-      'The book has no crop yet, so there is nothing to finalize. Open a page and place its '
+      'The book has no crop yet, so there is nothing to finish. Open a page and place its '
       + 'crop with Global ticked — the rest take it as you go.',
     );
     return { applied: 0, skipped: 0 };
@@ -167,8 +167,8 @@ export function applyCrops(this: CaptureService): ApplyOutcome {
     });
     outcome = { applied, skipped: skipped.length };
     this.notices.notice.set(applied === 0 && skipped.length === 0
-      ? 'Nothing to finalize.'
-      : announce('Finalized', applied, skipped));
+      ? 'Nothing to crop.'
+      : announce('Cropped', applied, skipped));
     return {
       ...recipe,
       photos,

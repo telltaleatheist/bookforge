@@ -203,6 +203,11 @@
       text-align: left;
       cursor: pointer;
     }
+    .btn.finalize { background: var(--accent); border-color: var(--accent); color: var(--bg-base); font-weight: 600; }
+    .done { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-primary); }
+    .done .dot { margin-top: 0; }
+    /* Set by hand and not checked off: marked, without the check. */
+    .strip .mark.own { background: var(--text-tertiary); }
     .btn.quiet {
       background: var(--bg-input); color: var(--text-primary);
       border: 1px solid var(--border-default);

@@ -3,9 +3,9 @@
  */
 import { computed, signal } from '@angular/core';
 import { type FractionPoint, toPixels } from '@owen/foundry-core/browser/geometry';
-import { cutOf, joinedQuad, outputSizeFor, seatSplit } from '@owen/foundry-core/shared/capture';
+import { cutOf, gutterOf, isOuterCorner, joinedQuad, outputSizeFor } from '@owen/foundry-core/shared/capture';
 import type { CaptureQuad } from '@owen/foundry-core/shared/types';
-import { pageMapFor, HANDLES_MERGE } from './capture-page-editor.map';
+import { pageMapFor } from './capture-page-editor.map';
 import type { CapturePageEditorComponent } from './capture-page-editor.component';
 
 /**
@@ -106,13 +106,11 @@ export function frameBox(this: CapturePageEditorComponent) {
  */
 export function handles(this: CapturePageEditorComponent) {
   return computed(() => {
-  const line = this.cut();
-  const ends = line === null ? [] : [line.a.point, line.b.point];
-  const isTheCut = (at: FractionPoint): boolean =>
-    ends.some((end) => Math.hypot(at[0] - end[0], at[1] - end[1]) <= HANDLES_MERGE);
-  return this.quads().flatMap((quad, quadIndex) =>
+  const quads = this.quads() as readonly CaptureQuad[], split = this.split();
+  // Six points on a spread: four corners here, and the gutter's two ends drawn as their own handles.
+  return quads.flatMap((quad, quadIndex) =>
     ([0, 1, 2, 3] as const)
-      .filter((corner) => !isTheCut(quad[corner]))
+      .filter((corner) => isOuterCorner(quads, split, quadIndex, corner))
       .map((corner) => ({
         key: `${quadIndex}:${corner}`,
         quad: quadIndex,
@@ -147,7 +145,7 @@ export function sheet(this: CapturePageEditorComponent) {
  * RE-SEATED RATHER THAN TRUSTED. The stored segment is the gesture's own
  * state and the quads are authoritative, so dragging a corner after a split
  * leaves the endpoints floating off the crop they were drawn on. Null is a
- * segment that does not resolve to opposite edges at all, which `seatSplit`
+ * segment that does not resolve to opposite edges at all, which a drag
  * cannot produce -- so it means a hand-edited file rather than anything a
  * person did here.
  */
@@ -163,7 +161,9 @@ export function sheet(this: CapturePageEditorComponent) {
 export function cut(this: CapturePageEditorComponent) {
   return computed(() => {
   const split = this.split();
-  return split === null ? null : cutOf(this.sheet(), split);
+  // Read from the pages where there are two, so the line is drawn where they meet and nowhere else.
+  const gutter = gutterOf(this.quads() as readonly CaptureQuad[], split) ?? split;
+  return gutter === null ? null : cutOf(this.sheet(), gutter);
 });
 }
 

@@ -51,7 +51,7 @@
                   walk once more so that anything that arrived late lands too.
                   "Apply" named a propagation that is no longer waiting to happen.
                 -->
-                <button class="apply" type="button" (click)="applyCrops.emit()">Finalize page crops</button>
+                <button class="apply" type="button" (click)="applyCrops.emit()">Finish cropping</button>
               } @else {
                 <!--
                   NO BUTTON, because there is no book's crop for it to land and
@@ -98,7 +98,7 @@
                   the safety net rather than the propagation — a line slid with
                   <em>Global</em> ticked has already reached every follower.
                 -->
-                <button class="apply" type="button" (click)="applyCuts.emit()">Finalize page splits</button>
+                <button class="apply" type="button" (click)="applyCuts.emit()">Finish splitting</button>
               } @else {
                 <!-- Absent for the same reason as above: with no book's cut this
                      press could only say no. -->

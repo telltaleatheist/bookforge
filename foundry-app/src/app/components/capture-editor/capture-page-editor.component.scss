@@ -57,6 +57,8 @@
      * actually over -- see the template.
      */
     .frame.can-grab { cursor: grab; }
+    /* Over the picture itself a drag carries every point at once. */
+    .frame.can-move { cursor: move; }
     .frame.grabbing { cursor: grabbing; }
 
     /*
@@ -109,7 +111,8 @@
     }
     .face.drawn { opacity: 1; }
 
-    .handles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    /* Visible past its box: a gutter may end outside the page it is drawn on. */
+    .handles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
     .outline { fill: none; stroke: var(--accent, #4c9aff); stroke-width: 2; }
     /*
      * THE BOOK'S CROP: the same shape, said quietly. Dashed and half-faded and
@@ -132,7 +135,7 @@
      *
      * A grab cursor over a picture full of handles does not say what would be
      * grabbed. The line answering to the hand does, and it answers for its whole
-     * length, which is the fact that was invisible: slideSplit has always taken
+     * length, which is the fact that was invisible: the drag has always taken
      * a grab anywhere along the cut, and only the two end dots looked like they
      * could be held.
      *

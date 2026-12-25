@@ -399,6 +399,8 @@ export class CaptureService {
 
   setQuads(photoId: string, quads: readonly CaptureQuad[], mine?: Parameters<typeof editing.setQuads>[2]): void { return editing.setQuads.call(this, photoId, quads, mine); }
 
+  finalizePage(photoId: string): void { return editing.finalizePage.call(this, photoId); }
+
   turnPhotos(photoIds: readonly string[], turns: number): void { return editing.turnPhotos.call(this, photoIds, turns); }
 
   clearCrop(photoId: string): void { return editing.clearCrop.call(this, photoId); }

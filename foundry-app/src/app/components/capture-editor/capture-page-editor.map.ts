@@ -2,7 +2,6 @@
  * capture-page-editor.map — how a photograph maps onto the stage: constants, and the map itself.
  */
 import { type Dimensions, type FractionPoint } from '@owen/foundry-core/browser/geometry';
-import { slideSplit } from '@owen/foundry-core/shared/capture';
 import type { CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
 
 /** The unit box, for turning fractions into "pixels" of a 1x1 picture. */
@@ -147,22 +146,6 @@ export function clamp(value: number): number {
 }
 
 /**
- * How near a crop corner must be to a cut's end before it IS that end.
- *
- * In the photograph's own fraction space, so it scales with the picture. One
- * per cent is about 8px on an 800px-wide picture -- comfortably inside the 14px
- * grab radius, so a corner this rule hides was never separately grabbable
- * anyway, and comfortably above the float noise of re-seating (measured at
- * 5.6e-17 in `slideSplit`'s own note), so two points that ARE one point always
- * merge.
- *
- * It has to stay under the grab radius. Above it, this would hide a handle that
- * the pointer could still reach -- a control that is invisible and live, which
- * is worse than the stacked handles it replaced.
- */
-export const HANDLES_MERGE = 0.01;
-
-/**
  * WHAT THE POINTER FOUND — a corner of some page, an end of the cut, or the cut
  * itself.
  *
@@ -180,4 +163,6 @@ export const HANDLES_MERGE = 0.01;
 export type Under =
   | { what: 'corner'; quad: number; corner: 0 | 1 | 2 | 3 }
   | { what: 'end'; which: 'a' | 'b' }
-  | { what: 'line'; from: CaptureSplit };
+  | { what: 'line'; from: CaptureSplit }
+  /** Inside the outline and on no handle: the whole set of points, which moves as one. */
+  | { what: 'all' };

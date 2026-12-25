@@ -38,6 +38,8 @@ export interface EditorFrame {
   readonly label: string;
   /** The book has stopped moving this one — `isComplete`, the one test. */
   readonly complete: boolean;
+  /** Checked off with Finalize, rather than only set by hand. */
+  readonly finalized: boolean;
 }
 
 /**
@@ -231,6 +233,11 @@ export class CaptureEditorModalComponent {
    */
   readonly theirOwn = input<number>(0);
 
+  /** Whether somebody pressed Finalize on this page. Every finalized page is its `own`; not every own page is finalized. */
+  readonly finalized = input<boolean>(false);
+  protected readonly finalizedSays = computed<string>(() =>
+    `${this.frames().filter((frame) => frame.finalized).length} of ${this.frames().length} pages finalized.`);
+
   /**
    * THE THREE SIDES, IN THE ORDER THEY ARE OFFERED.
    *
@@ -316,6 +323,7 @@ export class CaptureEditorModalComponent {
    * carries the counted version under the button that spends them.
    */
   protected readonly scopeSays = computed<string>(() => {
+    if (this.finalized()) return 'This page is finalized, so your changes here move it alone, Global or not.';
     if (!this.global()) return 'Your changes move this page alone. The rest keep the lines they have.';
     if (this.scope() === 'odd') {
       return 'Your changes move the odd pages the book still moves — the 1st, 3rd, 5th photograph.';
@@ -339,6 +347,7 @@ export class CaptureEditorModalComponent {
    */
   protected readonly standsSays = computed<string>(() => {
     if (!this.own()) return 'This page is following the book.';
+    if (this.finalized()) return 'This page is finalized.';
     return this.global()
       ? 'This page is its own — the book leaves it alone until you move something here, which hands it back.'
       : 'This page is its own — the book leaves it alone.';
@@ -434,9 +443,9 @@ export class CaptureEditorModalComponent {
      */
     if (this.twoPages()) {
       if (!this.splitting()) {
-        return 'This is two pages of the book. Drag either end, or grab the line anywhere to slide it.';
+        return 'Two pages, six points: drag any of them anywhere. Drag inside the outline to move them all at once.';
       }
-      if (!this.global()) {
+      if (!this.global() || this.finalized()) {
         return 'Slide the line. This page is its own, so the book is left where it is.';
       }
       /*
@@ -506,6 +515,9 @@ export class CaptureEditorModalComponent {
    * photograph on screen.
    */
   readonly followAll = output<void>();
+  readonly finalize = output<void>();
+  /** Take the global lines on this page again. */
+  readonly follow = output<void>();
   /** A quarter turn of this photograph, for the service to perform. */
   readonly turnBy = output<number>();
   /** Take the crop off this photograph — the whole frame, which is no crop. */
@@ -659,14 +671,17 @@ export class CaptureEditorModalComponent {
    */
   @HostListener('window:keydown', ['$event'])
   protected onKey(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const checks = event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.repeat;
+    if (event.key !== 'Escape' && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && !checks) return;
     const target = event.target;
     if (target instanceof HTMLElement) {
       const tag = target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
     }
     event.preventDefault();
-    if (event.key === 'Escape') this.close.emit();
+    if (checks) {
+      if (!this.finalized()) this.finalize.emit();
+    } else if (event.key === 'Escape') this.close.emit();
     else this.step.emit(event.key === 'ArrowLeft' ? -1 : 1);
   }
 }

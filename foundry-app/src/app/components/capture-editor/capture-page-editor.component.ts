@@ -24,7 +24,7 @@ import {
   withCorner,
 } from '@owen/foundry-core/browser/geometry';
 import {
-  cutOf, joinedQuad, outputSizeFor, seatSplit, slideSplit, turnsOf, WHOLE_FRAME,
+  cutOf, joinedQuad, outputSizeFor, turnsOf, WHOLE_FRAME,
 } from '@owen/foundry-core/shared/capture';
 import type { CaptureQuad, CaptureSplit } from '@owen/foundry-core/shared/types';
 
@@ -241,6 +241,9 @@ export class CapturePageEditorComponent {
   /** Where the pointer was, and where the ends were, when a line drag started. */
   slidFrom: { at: FractionPoint; split: CaptureSplit } | null = null;
 
+  /** The whole set of points in hand: where the pointer took it, and where the points were then. */
+  readonly carried = signal<{ at: FractionPoint; quads: readonly FractionQuad[] } | null>(null);
+
   /**
    * WHAT THE POINTER IS OVER WHILE NOTHING IS HELD — the affordance, and only
    * that.
@@ -420,20 +423,3 @@ export class CapturePageEditorComponent {
 
   draw(previews: readonly { index: number; width: number; height: number }[], quads: readonly FractionQuad[], dimensions: Dimensions): void { return paint.draw.call(this, previews, quads, dimensions); }
 }
-
-/*
- * THE OFF-THE-ENDS CLAMP WENT WITH THE FRACTION, and the hazard it guarded is
- * now somebody else's to name.
- *
- * It kept a gutter 2% from either end, so a split could never make a page of no
- * width. `seatSplit` deliberately does not do that -- P1's words, and they are
- * right: an end reaching a corner is a legal cut and a bad one, and a floor on
- * it is a question about the gesture rather than about the geometry. Rewriting
- * it here would have meant a clamp on one end at a time, which cannot express
- * "leave a page on each side" for a cut that leans.
- *
- * So a sliver is currently draggable. Said out loud rather than left as a
- * silent regression: the page it makes is visibly wrong in the preview beside
- * the picture, which is the surface that would tell somebody, and the two
- * halves both still mint.
- */
