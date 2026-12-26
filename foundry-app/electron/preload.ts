@@ -189,6 +189,7 @@ const api: FoundryApi = {
     amend: (projectDir, ops) => ipcRenderer.invoke('book:amend', projectDir, ops),
     view: (target) => ipcRenderer.invoke('book:view', target),
     correct: (projectDir, id, text) => ipcRenderer.invoke('book:correct', projectDir, id, text),
+    passDoubt: (projectDir, doubt) => ipcRenderer.invoke('book:pass-doubt', projectDir, doubt),
     pendingSave: (projectDir, stack) =>
       ipcRenderer.invoke('book:pending-save', projectDir, stack),
     pendingRead: (projectDir) => ipcRenderer.invoke('book:pending-read', projectDir),

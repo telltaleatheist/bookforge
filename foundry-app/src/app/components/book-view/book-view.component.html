@@ -532,6 +532,17 @@
         >Original</button>
       </div>
     }
+    @if (!viewing() && book(); as held) {
+      <app-doubts-bar
+        [doubts]="held.doubts ?? []"
+        [unchecked]="held.unchecked ?? 0"
+        [rows]="held.rows"
+        [busy]="answering()"
+        (show)="scrollTo($event.id)"
+        (use)="useSuggestion($event.doubt.id, $event.text)"
+        (pass)="passDoubt($event)"
+      />
+    }
     <div class="pair" [class.aligned]="aligned()" [class.original]="originalOpen()">
       @if (aligned()) {
         <!--

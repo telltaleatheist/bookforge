@@ -6,6 +6,7 @@ import { type BookOp } from '@owen/foundry-core/shared/ops';
 import { api } from '../../core/foundry';
 import { flowNeighbours } from '@owen/foundry-core/shared/flow';
 import { caretOffsetIn, cut } from './book-view.lines';
+import type { Doubt } from '@owen/foundry-core/shared/doubts';
 import type { BookViewComponent } from './book-view.component';
 
 /**
@@ -548,4 +549,31 @@ export function abandonChapter(this: BookViewComponent, was: string, event: Even
   const chip = event.target as HTMLElement;
   chip.textContent = was;
   chip.blur();
+}
+
+/** A doubtful passage's suggestion, put in as a correction by hand is: recorded, and undone the same way. */
+export async function useSuggestion(this: BookViewComponent, id: string, text: string): Promise<void> {
+  this.answering.set(true);
+  try {
+    await this.correct(id, text);
+  } finally {
+    this.answering.set(false);
+  }
+}
+
+/** "It's fine as it is": off the list for good. The book does not change. */
+export async function passDoubt(this: BookViewComponent, doubt: Doubt): Promise<void> {
+  if (api === null) return;
+  const ticket = this.asked;
+  this.answering.set(true);
+  try {
+    const answered = await api.book.passDoubt(this.tab().path, doubt);
+    if (ticket !== this.asked) return;
+    if (answered.ok) this.book.set(answered);
+    else this.problem.set(answered.reason);
+  } catch (err) {
+    if (ticket === this.asked) this.notices.notice.set(err instanceof Error ? err.message : String(err));
+  } finally {
+    this.answering.set(false);
+  }
 }

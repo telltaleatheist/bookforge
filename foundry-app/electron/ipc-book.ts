@@ -4,12 +4,13 @@
  * Registered by `registerIpc` (ipc.ts), in its order.
  */
 import { ipcMain } from 'electron';
-import { amendBookOps, applyBookOps, clearPendingStack, correctBookBlock, loadBook, loadBookAt, readPendingStack, savePendingStack, viewExportedBook } from '@owen/foundry-core/node/book';
+import { amendBookOps, applyBookOps, clearPendingStack, correctBookBlock, loadBook, loadBookAt, passDoubt, readPendingStack, savePendingStack, viewExportedBook } from '@owen/foundry-core/node/book';
 import { goToStep, readStepLedger, standForDocument } from '@owen/foundry-core/node/projects';
 import { confirmUnapplied } from '@owen/foundry-core/node/doors-questions';
 import { deleteLedgerStep, describeLedgerStepDelete, openStepDeleteDoor } from '@owen/foundry-core/node/doors-delete';
 import { documentAtPositionAdmitted, documentAtStepAdmitted } from '@owen/foundry-core/node/doors-ledger';
 import { recordsBusy } from '@owen/foundry-core/node/doors-library';
+import type { Doubt } from '@owen/foundry-core/shared/doubts';
 import type { BookOp, PendingStack } from '@owen/foundry-core/shared/ops';
 import type { Asked, UnappliedAnswer, UnappliedWarning } from '@owen/foundry-core/shared/types';
 
@@ -167,6 +168,7 @@ export function registerBookDoors(): void {
    */
   ipcMain.handle('book:correct', (_event, projectDir: string, id: string, text: string) =>
     correctBookBlock(projectDir, id, text, recordsBusy));
+  ipcMain.handle('book:pass-doubt', (_event, projectDir: string, doubt: Doubt) => passDoubt(projectDir, doubt));
   /*
    * ── THE WORKING STACK, ON DISK — three doors, and none of them is history ────
    *

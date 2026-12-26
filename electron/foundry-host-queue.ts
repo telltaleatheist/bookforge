@@ -897,6 +897,11 @@ export function parseFoundryProgressLine(line: string): FoundryJobProgress | nul
     return { phase: 'translate', page: Number(block[1]), total: Number(block[2]) };
   }
 
+  const checking = /^(?:translate|simplify):\s+checking passage\s+(\d+)\/(\d+)\b/.exec(trimmed);
+  if (checking) {
+    return { phase: 'triage', page: Number(checking[1]), total: Number(checking[2]) };
+  }
+
   const cleaned = /^clean-text:\s+(\d+)\/(\d+)$/.exec(trimmed);
   if (cleaned) {
     return { phase: 'clean', page: Number(cleaned[1]), total: Number(cleaned[2]) };

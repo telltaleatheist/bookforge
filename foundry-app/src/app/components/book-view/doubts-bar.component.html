@@ -1,0 +1,38 @@
+@if (doubts().length > 0 || unchecked() > 0) {
+  <div class="row">
+    @if (doubts().length > 0) {
+      <strong>{{ doubts().length }} {{ doubts().length === 1 ? 'passage' : 'passages' }} may be mistranslated.</strong>
+    }
+    @if (unchecked() > 0) {
+      <span class="soft">{{ unchecked() }} {{ unchecked() === 1 ? 'passage' : 'passages' }} could not be checked.</span>
+    }
+    <span class="gap"></span>
+    @if (doubts().length > 0) {
+      @if (open()) {
+        <button type="button" aria-label="Previous passage" [disabled]="at() === 0" (click)="step(-1)">‹</button>
+        <span class="count">{{ at() + 1 }} of {{ doubts().length }}</span>
+        <button type="button" aria-label="Next passage" [disabled]="at() === doubts().length - 1" (click)="step(1)">›</button>
+        <button type="button" (click)="open.set(false)">Close</button>
+      } @else {
+        <button type="button" (click)="open.set(true)">Go through them</button>
+      }
+    }
+  </div>
+  @if (open() && current(); as doubt) {
+    <dl>
+      <dt>Original</dt><dd>{{ doubt.original }}</dd>
+      <dt>Book says</dt><dd>{{ doubt.text }}</dd>
+      @if (doubt.instead) { <dt>Perhaps</dt><dd>{{ doubt.instead }}</dd> }
+      @if (doubt.why) { <dt>Why</dt><dd class="soft">{{ doubt.why }}</dd> }
+    </dl>
+    <div class="row">
+      <button type="button" (click)="reveal()">Show it</button>
+      @if (suggested() !== null) {
+        <button type="button" [disabled]="busy()" (click)="take()">Use the suggestion</button>
+      } @else {
+        <span class="soft">To change it, double-click the passage.</span>
+      }
+      <button type="button" [disabled]="busy()" (click)="pass.emit(doubt)">It’s fine as it is</button>
+    </div>
+  }
+}

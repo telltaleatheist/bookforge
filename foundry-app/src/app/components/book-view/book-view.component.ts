@@ -22,6 +22,8 @@ import { PDF_BLOCK_CATEGORIES, pdfCategoryColour, pdfCategoryLabel } from '@owen
 import type { BookLoad, BookRow } from '@owen/foundry-core/shared/book';
 import { unreadSaid } from '@owen/foundry-core/shared/book';
 import { OriginalPanelComponent } from './original-panel.component';
+import { DoubtsBarComponent } from './doubts-bar.component';
+import type { Doubt } from '@owen/foundry-core/shared/doubts';
 // The reader's words for the three rewrites, and the only copy of them: the
 // dialog's cards, the queue's row and this pane's sentences all print the same
 // table, so a mode cannot be one thing in the history and another on a tooltip.
@@ -64,7 +66,7 @@ import * as layout from './book-view.layout';
 
 @Component({
   selector: 'app-book-view',
-  imports: [NgTemplateOutlet, AnalysisPickerComponent, ComparePickerComponent, OriginalPanelComponent],
+  imports: [NgTemplateOutlet, AnalysisPickerComponent, ComparePickerComponent, OriginalPanelComponent, DoubtsBarComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './book-view.component.html',
   styleUrl: './book-view.component.scss',
@@ -138,6 +140,9 @@ export class BookViewComponent {
     const pages = this.book()?.unread ?? [];
     return pages.length === 0 ? null : unreadSaid(pages);
   });
+
+  /** A doubtful passage's answer is being written down (`DoubtsBarComponent`). */
+  readonly answering = signal(false);
 
   /** The blocks the user has picked. Purely visual, and purely this pane's. */
   protected readonly chosen = signal<ReadonlySet<string>>(new Set());
@@ -728,6 +733,8 @@ export class BookViewComponent {
 
   protected commit(id: string, event: Event): void { return editing.commit.call(this, id, event); }
 
+  protected useSuggestion(id: string, text: string): Promise<void> { return editing.useSuggestion.call(this, id, text); }
+  protected passDoubt(doubt: Doubt): Promise<void> { return editing.passDoubt.call(this, doubt); }
   correct(id: string, text: string, journal?: Parameters<typeof editing.correct>[2]): Promise<boolean> { return editing.correct.call(this, id, text, journal); }
 
   protected revert(text: string, event: Event): void { return editing.revert.call(this, text, event); }
