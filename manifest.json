@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "app": "bookforge",
-  "generatedAt": "2026-12-31T12:23:39Z",
+  "generatedAt": "2027-01-01T12:52:55Z",
   "generator": "bookforge-catalog-indexer/1.0",
   "launcher": {
     "version": "0.1.0",
